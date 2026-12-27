@@ -1,0 +1,13 @@
+{
+  "id": "s3",
+  "name": "S3-compatible",
+  "engine": "s3",
+  "fields": [
+    {"key": "endpoint", "label": "Endpoint URL", "type": "text", "required": true},
+    {"key": "region", "label": "Region", "type": "text", "required": false},
+    {"key": "bucket", "label": "Bucket name", "type": "text", "required": true},
+    {"key": "access_key_id", "label": "Access key ID", "type": "text", "required": true},
+    {"key": "secret_access_key", "label": "Secret access key", "type": "secret", "required": true}
+  ],
+  "endpoint": "{endpoint}"
+}

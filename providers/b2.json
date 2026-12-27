@@ -1,0 +1,13 @@
+{
+  "id": "b2",
+  "name": "Backblaze B2",
+  "engine": "s3",
+  "fields": [
+    {"key": "region", "label": "Region", "type": "text", "required": true, "placeholder": "eu-central-003"},
+    {"key": "bucket", "label": "Bucket name", "type": "text", "required": true},
+    {"key": "access_key_id", "label": "Key ID", "type": "text", "required": true},
+    {"key": "secret_access_key", "label": "Application key", "type": "secret", "required": true}
+  ],
+  "endpoint": "https://s3.{region}.backblazeb2.com",
+  "pricing_hint": {"storage_per_gb_month_usd": 0.006, "egress_per_gb_usd": 0, "checked": "unverified"}
+}
