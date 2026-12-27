@@ -1,0 +1,26 @@
+<?xml version='1.0' standalone='yes'?>
+<!DOCTYPE PLUGIN [
+<!ENTITY name "lifeboat">
+<!ENTITY author "epg-pers">
+<!ENTITY version "2026.12.27.dev1">
+<!ENTITY pkg "/boot/config/plugins/&name;/&name;-&version;-noarch-1.txz">
+]>
+<PLUGIN name="&name;" author="&author;" version="&version;" min="7.0.0" icon="life-ring">
+<CHANGES>
+### &version;
+- Development skeleton: read-only page listing containers and their data folders.
+</CHANGES>
+
+<!-- Development install: the package is copied to the flash drive by hand, so there is no URL. -->
+<FILE Name="&pkg;" Run="upgradepkg --install-new">
+<LOCAL>&pkg;</LOCAL>
+</FILE>
+
+<FILE Run="/bin/bash" Method="remove">
+<INLINE>
+removepkg &name;-&version;-noarch-1
+rm -rf /usr/local/emhttp/plugins/&name;
+rm -f /boot/config/plugins/&name;/*.txz
+</INLINE>
+</FILE>
+</PLUGIN>
