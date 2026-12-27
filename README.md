@@ -2,7 +2,7 @@
 
 Cloud backup and one-button disaster restore for Unraid, run entirely from the web UI.
 
-**Status:** design stage. No plugin code yet.
+**Status:** development skeleton. The plugin installs and shows a read-only page listing containers and their data folders. Nothing is backed up yet.
 
 ## The promise
 
