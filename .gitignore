@@ -1,0 +1,4 @@
+*.txz
+*.tgz
+.env
+recovery-kit*
