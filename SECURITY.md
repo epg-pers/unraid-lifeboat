@@ -13,9 +13,11 @@ Lifeboat runs as root on your server and holds the keys to your backups. This is
   such as an access key ID or a bucket name, are shown so they can be edited.
 - **Input is validated on the server:** item ids, folder paths, destination ids, snapshot ids and
   provider settings are checked before they reach a path or a command line.
-- **Values never reach a shell.** The backup engine, Docker and libvirt are run directly with
-  arguments passed as a list. The one shell command, which starts the background worker, is built
-  from fixed text and a file name Lifeboat generates itself.
+- **Values are kept away from the shell.** The backup engine, Docker and libvirt are run directly
+  with arguments passed as a list. A shell is used in three places only: to start the background
+  worker and the updater, built from fixed text and a file name Lifeboat generates itself; and to
+  join the backup engine to `docker load` when a saved image is restored, where every word is
+  quoted and the only outside value is a snapshot id already checked to be hexadecimal.
 - **Nothing read from a backup is trusted.** Container names, folders and snapshot ids in a
   backup's index are validated before a restore uses them.
 - **The backup engine is verified** against its published SHA-256 checksum when installed.

@@ -10,6 +10,15 @@ your virtual machines, your chosen folders and your Unraid settings come back.
 
 The pictures on this page are the real interface drawn with made-up sample data.
 
+## Status
+
+Lifeboat is new. It is tested by an automated suite and by live backup, destroy and restore runs
+on one Unraid 7.2 server, and it is in nightly use there. It has not yet been through a real
+bare-metal rebuild, and Backblaze B2, Amazon S3 and other S3 services have not been tried against
+real accounts. Until it has more miles on it, keep a second copy of anything you cannot lose, and
+do a test restore before you rely on it. What has and has not been tested is listed in
+[docs/TESTING.md](docs/TESTING.md) and [docs/DESIGN.md](docs/DESIGN.md#known-limits).
+
 ## What it does
 
 **Backs up**
@@ -44,8 +53,7 @@ The pictures on this page are the real interface drawn with made-up sample data.
 **Stays out of the way**
 
 - Everything is done in the web UI. There is no command line step in normal use.
-- A new version is offered in the web UI and installed with one button (once the repository is
-  public; see [Install](#install)).
+- A new version is offered in the web UI and installed with one button.
 
 ### Storage
 
@@ -84,9 +92,6 @@ server.
 Lifeboat needs Unraid 7.0 or later.
 
 ### From a link
-
-> This works once the repository is public. While it is private, Unraid cannot download the files;
-> use the manual way below.
 
 1. In the Unraid web UI open **Plugins**, then **Install Plugin**.
 2. Paste this address and press **Install**:
