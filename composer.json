@@ -2,7 +2,7 @@
   "name": "epg-pers/unraid-lifeboat",
   "description": "Cloud backup and one-button disaster restore for Unraid.",
   "type": "project",
-  "license": "proprietary",
+  "license": "MIT",
   "require": {
     "php": ">=8.2"
   },

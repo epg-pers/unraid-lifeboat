@@ -156,6 +156,10 @@ plugin package: the installer downloads the official release onto your server. S
 Lifeboat is not affiliated with or endorsed by Lime Technology, the makers of Unraid, or by any
 storage provider named here.
 
+## Licence
+
+[MIT](LICENSE). Use it, change it and pass it on, as long as the copyright notice stays with it.
+
 ## Documents
 
 | Document | What it covers |
