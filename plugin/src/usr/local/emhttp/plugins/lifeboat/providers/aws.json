@@ -1,0 +1,44 @@
+{
+  "id": "aws",
+  "name": "Amazon S3",
+  "order": 30,
+  "engine": "s3",
+  "help": "Use an IAM user limited to this bucket.",
+  "fields": [
+    {
+      "key": "region",
+      "label": "Region",
+      "type": "text",
+      "required": true,
+      "placeholder": "eu-west-2"
+    },
+    {
+      "key": "bucket",
+      "label": "Bucket name",
+      "type": "text",
+      "required": true
+    },
+    {
+      "key": "access_key_id",
+      "label": "Access key ID",
+      "type": "text",
+      "required": true
+    },
+    {
+      "key": "secret_access_key",
+      "label": "Secret access key",
+      "type": "secret",
+      "required": true
+    },
+    {
+      "key": "prefix",
+      "label": "Folder inside the bucket",
+      "type": "text",
+      "required": false,
+      "default": "lifeboat",
+      "help": "Use a different folder for each server sharing this bucket."
+    }
+  ],
+  "endpoint": "https://s3.{region}.amazonaws.com",
+  "region": "{region}"
+}

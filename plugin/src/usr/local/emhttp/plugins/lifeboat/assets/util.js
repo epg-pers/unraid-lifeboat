@@ -1,0 +1,131 @@
+/* Pure helpers shared by the Lifeboat UI. No DOM access here, so they can be unit tested. */
+(function (root, factory) {
+  if (typeof module === 'object' && module.exports) {
+    module.exports = factory();
+  } else {
+    root.LifeboatUtil = factory();
+  }
+})(typeof self !== 'undefined' ? self : this, function () {
+  'use strict';
+
+  function formatBytes(bytes) {
+    const n = Number(bytes) || 0;
+    if (n < 1000) return n + ' B';
+    const units = ['KB', 'MB', 'GB', 'TB'];
+    let value = n;
+    let unit = -1;
+    do {
+      value /= 1000;
+      unit++;
+    } while (value >= 1000 && unit < units.length - 1);
+    return (value >= 100 ? value.toFixed(0) : value.toFixed(1)) + ' ' + units[unit];
+  }
+
+  function formatAgo(unixSeconds, nowSeconds) {
+    if (!unixSeconds) return 'never';
+    const diff = Math.max(0, Math.floor(nowSeconds - unixSeconds));
+    if (diff < 60) return 'just now';
+    if (diff < 3600) return plural(Math.floor(diff / 60), 'minute') + ' ago';
+    if (diff < 86400) return plural(Math.floor(diff / 3600), 'hour') + ' ago';
+    return plural(Math.floor(diff / 86400), 'day') + ' ago';
+  }
+
+  function formatDuration(seconds) {
+    const s = Math.max(0, Math.round(seconds));
+    if (s < 60) return s + ' s';
+    if (s < 3600) return Math.floor(s / 60) + ' min ' + (s % 60) + ' s';
+    return Math.floor(s / 3600) + ' h ' + Math.floor((s % 3600) / 60) + ' min';
+  }
+
+  function plural(n, word) {
+    return n + ' ' + word + (n === 1 ? '' : 's');
+  }
+
+  /**
+   * Overall health shown on the dashboard.
+   * Returns { level: 'good' | 'warn' | 'bad' | 'idle', title, detail }.
+   */
+  function health(boot, nowSeconds) {
+    const last = boot.history.find(function (run) { return run.type === 'backup'; });
+    const staleDays = boot.config.notify.staleDays;
+    if (!boot.lastGoodBackup) {
+      if (last && last.status === 'failed') {
+        return { level: 'bad', title: 'The first backup failed', detail: last.message };
+      }
+      return { level: 'idle', title: 'No backup yet', detail: 'Run your first backup to protect this server.' };
+    }
+    const age = nowSeconds - boot.lastGoodBackup;
+    if (staleDays > 0 && age > staleDays * 86400) {
+      return { level: 'bad', title: 'Backups have stopped', detail: 'The last good backup was ' + formatAgo(boot.lastGoodBackup, nowSeconds) + '.' };
+    }
+    if (last && last.status === 'failed') {
+      return { level: 'bad', title: 'The last backup failed', detail: last.message };
+    }
+    if (last && last.status === 'warning') {
+      return { level: 'warn', title: 'Backed up, with problems', detail: last.message };
+    }
+    if (boot.maintenance && (boot.maintenance.lastCheckOk === false || boot.maintenance.lastTestRestoreOk === false)) {
+      return { level: 'bad', title: 'A backup check failed', detail: 'The last integrity check or test restore did not pass. Run a backup and check the history.' };
+    }
+    return { level: 'good', title: 'Protected', detail: 'Last backup ' + formatAgo(boot.lastGoodBackup, nowSeconds) + '.' };
+  }
+
+  /**
+   * The default selection for a fresh setup: everything recommended, containers stopped while copied.
+   */
+  function defaultItems(inventory) {
+    const items = {};
+    inventory.forEach(function (item) {
+      if (!item.available) return;
+      items[item.id] = {
+        enabled: !!item.recommended,
+        mode: 'stop',
+        paths: item.type === 'container' ? item.dataPaths.slice() : [],
+        excludes: [],
+      };
+    });
+    return items;
+  }
+
+  /**
+   * Adds containers that appeared since the selection was saved, unticked,
+   * so they show up in the list without changing what is backed up.
+   */
+  function mergeItems(saved, inventory) {
+    const merged = {};
+    const defaults = defaultItems(inventory);
+    Object.keys(defaults).forEach(function (id) {
+      merged[id] = saved[id] ? Object.assign({ excludes: [], paths: [], mode: 'stop' }, saved[id]) : Object.assign(defaults[id], { enabled: false });
+    });
+    Object.keys(saved).forEach(function (id) {
+      if (!merged[id]) merged[id] = Object.assign({ excludes: [], paths: [], mode: 'stop', gone: true }, saved[id]);
+    });
+    return merged;
+  }
+
+  function passwordProblem(password, confirm, minLength) {
+    if (password.length < minLength) return 'Use at least ' + minLength + ' characters.';
+    if (password !== confirm) return 'The two passwords do not match.';
+    return '';
+  }
+
+  function generatePassword(randomValues) {
+    const words = ['amber', 'anchor', 'beacon', 'breeze', 'cedar', 'coral', 'delta', 'ember', 'fjord', 'harbor', 'island', 'jetty',
+      'kelp', 'lagoon', 'marlin', 'north', 'ocean', 'pearl', 'quay', 'reef', 'sail', 'tide', 'umber', 'voyage', 'wave', 'yacht',
+      'zephyr', 'buoy', 'compass', 'drift', 'gull', 'helm'];
+    const parts = [];
+    for (let i = 0; i < 5; i++) parts.push(words[randomValues[i] % words.length]);
+    parts.push(String(1000 + (randomValues[5] % 9000)));
+    return parts.join('-');
+  }
+
+  function slug(text, taken) {
+    const base = String(text).toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-+|-+$/g, '').slice(0, 30) || 'destination';
+    let id = base;
+    let n = 2;
+    while (taken.indexOf(id) !== -1) id = base + '-' + n++;
+    return id;
+  }
+
+  return { formatBytes, formatAgo, formatDuration, plural, health, defaultItems, mergeItems, passwordProblem, generatePassword, slug };
+});

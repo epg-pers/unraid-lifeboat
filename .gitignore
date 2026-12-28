@@ -1,4 +1,8 @@
+/vendor/
+/node_modules/
+/dist/
+/.phpunit.cache/
+/.php-cs-fixer.cache
 *.txz
-*.tgz
 .env
 recovery-kit*

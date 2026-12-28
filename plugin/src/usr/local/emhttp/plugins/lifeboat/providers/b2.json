@@ -1,0 +1,49 @@
+{
+  "id": "b2",
+  "name": "Backblaze B2",
+  "order": 20,
+  "engine": "s3",
+  "help": "Create an application key with read and write access to your bucket.",
+  "fields": [
+    {
+      "key": "region",
+      "label": "Region",
+      "type": "text",
+      "required": true,
+      "placeholder": "eu-central-003"
+    },
+    {
+      "key": "bucket",
+      "label": "Bucket name",
+      "type": "text",
+      "required": true
+    },
+    {
+      "key": "access_key_id",
+      "label": "Key ID",
+      "type": "text",
+      "required": true
+    },
+    {
+      "key": "secret_access_key",
+      "label": "Application key",
+      "type": "secret",
+      "required": true
+    },
+    {
+      "key": "prefix",
+      "label": "Folder inside the bucket",
+      "type": "text",
+      "required": false,
+      "default": "lifeboat",
+      "help": "Use a different folder for each server sharing this bucket."
+    }
+  ],
+  "endpoint": "https://s3.{region}.backblazeb2.com",
+  "pricing": {
+    "storagePerGbMonthUsd": 0.00695,
+    "freeGb": 10,
+    "checked": "2026-12-28",
+    "source": "https://www.backblaze.com/cloud-storage/pricing"
+  }
+}

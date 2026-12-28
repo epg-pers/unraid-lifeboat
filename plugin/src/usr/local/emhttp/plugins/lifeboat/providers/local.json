@@ -1,0 +1,16 @@
+{
+  "id": "local",
+  "name": "Folder or USB drive",
+  "order": 50,
+  "engine": "local",
+  "help": "A folder on this server, such as an unassigned USB drive. Not a substitute for an off-site copy.",
+  "fields": [
+    {
+      "key": "path",
+      "label": "Folder",
+      "type": "text",
+      "required": true,
+      "placeholder": "/mnt/disks/backup/lifeboat"
+    }
+  ]
+}

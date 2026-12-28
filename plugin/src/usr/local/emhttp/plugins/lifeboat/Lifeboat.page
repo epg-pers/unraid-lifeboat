@@ -4,59 +4,12 @@ Icon="life-ring"
 Tag="life-ring"
 ---
 <?php
-/* Lifeboat development skeleton: proves the build and install pipeline and
- * lists what a backup would cover. Read-only; it changes nothing. */
-$lbVersion = trim(@file_get_contents('/usr/local/emhttp/plugins/lifeboat/VERSION') ?: 'unknown');
-$lbRows = [];
-$lbError = '';
-try {
-  require_once "$docroot/plugins/dynamix.docker.manager/include/DockerClient.php";
-  $lbClient = new DockerClient();
-  foreach ($lbClient->getDockerContainers() as $ct) {
-    $paths = [];
-    foreach (($ct['Volumes'] ?? []) as $vol) {
-      $host = explode(':', $vol)[0];
-      if (strpos($host, '/mnt/') === 0) $paths[] = $host;
-    }
-    $lbRows[] = ['name' => $ct['Name'], 'image' => $ct['Image'], 'running' => !empty($ct['Running']), 'paths' => $paths];
-  }
-} catch (Throwable $e) {
-  $lbError = $e->getMessage();
-}
+/* The page is a shell: the interface is drawn by assets/app.js, which talks to api.php. */
+$lbVersion = rawurlencode(trim((string) @file_get_contents('/usr/local/emhttp/plugins/lifeboat/VERSION')));
 ?>
-<style>
-.lb-wrap{max-width:960px}
-.lb-card{border:1px solid rgba(128,128,128,.3);border-radius:10px;padding:16px 20px;margin:0 0 16px}
-.lb-card h3{margin:0 0 6px;font-size:1.6rem}
-.lb-muted{opacity:.7}
-.lb-table{width:100%;border-collapse:collapse}
-.lb-table th,.lb-table td{text-align:left;padding:8px 10px;border-bottom:1px solid rgba(128,128,128,.2);vertical-align:top}
-.lb-dot{display:inline-block;width:9px;height:9px;border-radius:50%;margin-right:8px;background:#888}
-.lb-dot.on{background:#2ea043}
-.lb-path{font-family:monospace;font-size:1.1rem;display:block}
-</style>
-<div class="lb-wrap">
-  <div class="lb-card">
-    <h3>Lifeboat</h3>
-    <div class="lb-muted">Development build <?=htmlspecialchars($lbVersion)?>. Nothing is backed up yet: this page only shows what a backup would cover.</div>
-  </div>
-  <div class="lb-card">
-    <h3>Containers found</h3>
-    <?php if ($lbError): ?>
-      <div>Could not read Docker: <?=htmlspecialchars($lbError)?></div>
-    <?php elseif (!$lbRows): ?>
-      <div class="lb-muted">No containers found. Is the Docker service running?</div>
-    <?php else: ?>
-    <table class="lb-table">
-      <tr><th>Container</th><th>Image</th><th>Data folders</th></tr>
-      <?php foreach ($lbRows as $r): ?>
-      <tr>
-        <td><span class="lb-dot <?=$r['running']?'on':''?>"></span><?=htmlspecialchars($r['name'])?></td>
-        <td class="lb-muted"><?=htmlspecialchars($r['image'])?></td>
-        <td><?php foreach ($r['paths'] as $p): ?><span class="lb-path"><?=htmlspecialchars($p)?></span><?php endforeach; if (!$r['paths']) echo '<span class="lb-muted">none</span>'; ?></td>
-      </tr>
-      <?php endforeach; ?>
-    </table>
-    <?php endif; ?>
-  </div>
+<link rel="stylesheet" href="/plugins/lifeboat/assets/app.css?v=<?=$lbVersion?>">
+<div id="lifeboat-app" data-csrf="<?=htmlspecialchars((string) ($var['csrf_token'] ?? ''), ENT_QUOTES)?>" data-api="/plugins/lifeboat/api.php">
+  <noscript>Lifeboat needs JavaScript to be switched on in your browser.</noscript>
 </div>
+<script src="/plugins/lifeboat/assets/util.js?v=<?=$lbVersion?>"></script>
+<script src="/plugins/lifeboat/assets/app.js?v=<?=$lbVersion?>"></script>

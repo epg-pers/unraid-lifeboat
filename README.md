@@ -2,38 +2,44 @@
 
 Cloud backup and one-button disaster restore for Unraid, run entirely from the web UI.
 
-**Status:** development skeleton. The plugin installs and shows a read-only page listing containers and their data folders. Nothing is backed up yet.
+The promise: the whole server is gone. You build a new one, install Lifeboat, enter your storage
+keys and your password, press **Restore everything selected**, and your containers, their data,
+your Unraid settings and your virtual machine definitions come back.
 
-## The promise
+## What it does
 
-The whole server is gone. You build a new one, install Lifeboat, enter your storage keys and your
-password, press **Restore everything**, and your containers, their data, your settings and your VMs
-come back.
+- Backs up each container's data folders, the Unraid flash configuration and virtual machine
+  definitions to cloud storage, encrypted on the server before upload.
+- Stops each container while it is copied (or leaves it running, per container) and always starts
+  it again.
+- Restores one container, chosen settings, or everything, from any backup still kept. A container
+  that no longer exists is recreated from its saved template.
+- Runs on a schedule, removes old backups by a retention policy, checks backup integrity weekly and
+  test-restores one item monthly.
+- Raises an Unraid notification when a backup fails or backups stop happening.
+- Produces a printable recovery kit holding everything needed to restore from nothing.
 
-## Principles
+Storage providers: Cloudflare R2, Backblaze B2, Amazon S3, any S3-compatible service, or a local
+folder or USB drive. A provider is one JSON file, see [docs/DESIGN.md](docs/DESIGN.md).
 
-- **No terminal, ever.** Every action, log and error lives in the Unraid web UI.
-- **Asks little by default.** A four-step wizard: where, what, when, password. Everything else is optional.
-- **Restore is the product.** Backups are tested by restoring them, automatically and on a schedule.
-- **Storage is pluggable.** A provider is a small definition file, so new ones can be added without touching the backup code.
-- **Your keys, your data.** Everything is encrypted on the server before upload.
+## What it does not do yet
 
-## How it works
+- Virtual disks are not backed up, only virtual machine definitions.
+- Providers that need a browser sign-in (Google Drive, OneDrive, Dropbox) are not supported.
+- Folder sizes are not shown when choosing what to back up.
 
-| Part | Choice |
+## Install
+
+The repository is private, so Unraid cannot download the plugin by URL. Build and install it over
+SSH with `dev/deploy.sh <ssh-host>`, then open **Settings → Lifeboat**.
+
+## Documents
+
+| Document | What it covers |
 |---|---|
-| Engine | [restic](https://restic.net), bundled and driven by the plugin (encrypted, deduplicated, incremental) |
-| UI | Unraid plugin pages, modern and responsive, matching Unraid's light and dark themes |
-| Worker | Background service, so jobs survive closing the browser |
-| Providers at launch | Cloudflare R2, Backblaze B2, any S3-compatible service |
-| Providers later | Google Drive, OneDrive, Dropbox, SFTP and others through rclone |
-
-See [docs/DESIGN.md](docs/DESIGN.md) for the full design and [docs/RESTORE.md](docs/RESTORE.md) for the disaster-restore walkthrough.
-
-## Roadmap
-
-1. Engine and provider layer, proven on one container, with a bare status page.
-2. Setup wizard and the what-to-back-up list: all containers and the flash config.
-3. Restore page and disaster restore, tested by wiping a throwaway Unraid VM and bringing it back.
-4. Schedule, alerts, cost estimate and the recovery kit.
-5. VMs, more providers through rclone, multiple destinations.
+| [docs/DESIGN.md](docs/DESIGN.md) | How it is built and why |
+| [docs/RESTORE.md](docs/RESTORE.md) | Restoring after losing the server |
+| [docs/TESTING.md](docs/TESTING.md) | The test layers and how to run them |
+| [CONTRIBUTING.md](CONTRIBUTING.md) | Workflow, standards and the review checklist |
+| [SECURITY.md](SECURITY.md) | What is protected, what is not, and how secrets are handled |
+| [CHANGELOG.md](CHANGELOG.md) | Release history |
