@@ -163,15 +163,26 @@ For each backup whose index lists the folder for that item:
    Nothing is uploaded: the copy points at data already stored.
 2. A new index is saved that points at the copy and no longer lists the folder. It carries the
    date of the one it replaces, and is read back and compared before anything is deleted.
-3. The old snapshot and the old index are forgotten.
+3. The old index is forgotten.
 
-When all backups are done, the data nothing points at any more is deleted (`prune`), and this
-server's own history is brought in line.
+When every backup in a destination is done, the item's snapshots that no index of their backup
+points at any more are forgotten, and the data nothing uses is deleted (`prune`). This server's
+own history stops listing the folder only once the removal has finished everywhere.
 
-The order makes an interruption harmless. Stopped after step 1 or 2, the backup is still
-restorable through its old index; running the removal again finds the newer index and clears
-away the old one. A backup in which the folder is the only one saved for the item is left alone.
-The request is refused while the folder is still ticked, since the next backup would add it back.
+The order makes an interruption harmless: at every point each index points at a snapshot that
+exists. Stopped before step 3, the backup is restorable through its old index, and running the
+removal again clears that index away. Stopped after it, the old snapshot is merely left over,
+and running the removal again forgets it and frees the space.
+
+Some backups are deliberately left as they are, and the result says so:
+
+- the folder is the only one saved for the item in that backup;
+- another saved folder of the item contains it or lies inside it. Taking out the outer folder
+  would take the inner one's files with it; taking out the inner one would leave a backup whose
+  restore replaces the outer folder and so deletes the live inner one.
+
+The request is refused while the folder is still ticked, since the next backup would add it
+back, and when it overlaps a folder that is still ticked.
 
 Only folders of containers can be removed this way. Whole items leave the backups through the
 normal retention.

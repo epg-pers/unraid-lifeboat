@@ -13,9 +13,9 @@ use Throwable;
  * backups from including it, and this takes it out of the existing ones.
  *
  * Each backup is changed in an order that is safe to interrupt: the copy without the
- * folder is written first, then an index that points at it, and only then are the old
- * copy and the old index removed. Stopped half way, the backup is still restorable
- * and running the removal again finishes the work.
+ * folder is written first, then an index that points at it; only then is the old index
+ * removed, and last of all the old copy. At every point each index points at a copy
+ * that exists, and running the removal again finishes the work.
  */
 final class PurgeJob
 {
@@ -45,13 +45,14 @@ final class PurgeJob
         $changed = 0;
         $notes = [];
         $failed = [];
+        $skipped = [];
         foreach ($config['destinations'] as $destination) {
             if (($this->cancelled)()) {
                 break;
             }
             try {
                 $restic = $this->destinations->restic($destination, (string) $config['password']);
-                $changed += $this->purge($restic, (string) $destination['id'], (string) $destination['name'], $itemId, $folder, $notes);
+                $this->purge($restic, (string) $destination['id'], (string) $destination['name'], $itemId, $folder, $notes, $changed, $skipped);
             } catch (Throwable $e) {
                 $failed[] = "{$destination['name']}: {$e->getMessage()}";
                 $this->state->log("{$destination['name']}: {$e->getMessage()}");
@@ -64,31 +65,56 @@ final class PurgeJob
             $message = "Cancelled. $folder was removed from " . self::backups($changed) . '; run it again to finish.';
         } elseif ($failed !== []) {
             $status = $changed > 0 ? 'warning' : 'failed';
-            $message = "$folder was removed from " . self::backups($changed) . ', but not everywhere. ' . implode(' ', $failed);
+            $message = "$folder was removed from " . self::backups($changed) . ', but not everywhere; run it again to finish. ' . implode(' ', $failed);
         } else {
             $status = $notes === [] ? 'success' : 'warning';
             $message = $changed === 0 && $notes === [] ? "No backup holds $folder." : "$folder was removed from " . self::backups($changed) . '.';
+            // Only now is it true everywhere, so only now does this server's record of each backup stop listing the folder.
+            $this->history->change(static function (array $runs) use ($itemId, $folder, $skipped): array {
+                foreach ($runs as &$run) {
+                    if (($run['type'] ?? '') !== 'backup' || isset($skipped[(string) ($run['id'] ?? '')]) || !is_array($run['items'] ?? null)) {
+                        continue;
+                    }
+                    foreach ($run['items'] as &$item) {
+                        if (($item['id'] ?? '') === $itemId && is_array($item['paths'] ?? null)) {
+                            $item['paths'] = array_values(array_diff($item['paths'], [$folder]));
+                        }
+                    }
+                    unset($item);
+                }
+                unset($run);
+                return $runs;
+            });
         }
         $message = trim($message . ' ' . implode(' ', array_unique($notes)));
         return ['id' => $id, 'type' => 'purge', 'trigger' => 'manual', 'started' => $started, 'finished' => time(), 'status' => $status, 'message' => $message,
             'items' => [['id' => $itemId, 'name' => $name, 'status' => $status === 'cancelled' ? 'warning' : $status, 'message' => $message]]];
     }
 
+    /** Whether one folder is the other, or lies inside it. */
+    public static function overlap(string $a, string $b): bool
+    {
+        return str_starts_with($a . '/', $b . '/') || str_starts_with($b . '/', $a . '/');
+    }
+
     /**
-     * @param list<string> $notes
-     * @return int how many backups were changed
+     * @param list<string>       $notes
+     * @param int                $changed how many backups have been changed, across destinations
+     * @param array<string,true> $skipped ids of runs that still hold the folder on purpose
      */
-    private function purge(Restic $restic, string $destId, string $destName, string $itemId, string $folder, array &$notes): int
+    private function purge(Restic $restic, string $destId, string $destName, string $itemId, string $folder, array &$notes, int &$changed, array &$skipped): void
     {
         $this->state->step("Reading the backups in $destName");
         $restic->unlock();
-        $have = array_column($restic->snapshots([Restic::TAG, Restic::itemTag($itemId)]), 'id', 'id');
+        $copies = $restic->snapshots([Restic::TAG, Restic::itemTag($itemId)]);
+        $have = array_column($copies, 'id', 'id');
         $indexes = $restic->snapshots([Restic::TAG, Restic::itemTag(Manifest::ITEM_ID)]);
         $entries = [];
-        $finished = [];
+        $finished = [];   // runs with an index that does not list the folder
+        $pointedAt = [];  // run => copy id => how many of the run's indexes point at it
         foreach ($indexes as $n => $index) {
             if (($this->cancelled)()) {
-                return 0;
+                return;
             }
             $this->state->step('Reading backup ' . ($n + 1) . ' of ' . count($indexes) . " in $destName", $n + 1, count($indexes));
             $doc = json_decode($restic->dump($index['id'], '/' . Manifest::FILENAME), true);
@@ -102,6 +128,8 @@ final class PurgeJob
             if ($run === '' || $at === null) {
                 continue;
             }
+            $copy = (string) ($doc['items'][$at]['snapshot'] ?? '');
+            $pointedAt[$run][$copy] = ($pointedAt[$run][$copy] ?? 0) + 1;
             if (in_array($folder, (array) ($doc['items'][$at]['paths'] ?? []), true)) {
                 $entries[] = ['index' => $index, 'run' => $run, 'doc' => $doc, 'at' => $at];
             } else {
@@ -109,65 +137,91 @@ final class PurgeJob
             }
         }
 
-        $changed = 0;
+        $cleared = 0;
         foreach ($entries as $n => $entry) {
             if (($this->cancelled)()) {
-                break;
+                return;
             }
             ['index' => $index, 'run' => $run, 'doc' => $doc, 'at' => $at] = $entry;
             $this->state->step('Removing it from backup ' . ($n + 1) . ' of ' . count($entries) . " in $destName", $n + 1, count($entries));
             $this->state->progress(['percent' => $n / count($entries) * 100, 'bytesDone' => 0, 'bytesTotal' => 0]);
             $old = (string) $doc['items'][$at]['snapshot'];
+            $date = substr($index['time'], 0, 10);
             if (isset($finished[$run])) {
                 // Left by a removal that was interrupted: an index without the folder already took this one's place.
-                if (isset($have[$old])) {
-                    $restic->forgetSnapshots([$old]);
-                }
                 $restic->forgetSnapshots([$index['id']]);
-                $changed++;
+                $pointedAt[$run][$old]--;
+                $cleared++;
                 continue;
             }
             if (!isset($have[$old])) {
-                $notes[] = 'The backup from ' . substr($index['time'], 0, 10) . ' no longer has a copy of this item, so there was nothing to remove from it.';
+                $notes[] = "The backup from $date no longer has a copy of this item, so there was nothing to remove from it.";
                 continue;
             }
             $remaining = array_values(array_diff((array) $doc['items'][$at]['paths'], [$folder]));
             if ($remaining === []) {
-                $notes[] = 'In the backup from ' . substr($index['time'], 0, 10) . ' it is the only folder saved for this item, so that backup was left as it is.';
+                $skipped[substr($run, 4)] = true;
+                $notes[] = "In the backup from $date it is the only folder saved for this item, so that backup was left as it is.";
+                continue;
+            }
+            if (array_filter($remaining, static fn (string $other): bool => self::overlap((string) $other, $folder)) !== []) {
+                // Taking it out would take the other folder's files with it, or leave a restore that deletes what it should keep.
+                $skipped[substr($run, 4)] = true;
+                $notes[] = "In the backup from $date another saved folder of this item contains it or lies inside it, so that backup was left as it is.";
                 continue;
             }
 
             $new = $restic->rewriteWithout($old, $folder);
+            $current = $new === '' ? $old : $new;
             $doc['items'][$at]['paths'] = $remaining;
-            $doc['items'][$at]['snapshot'] = $new === '' ? $old : $new;
+            $doc['items'][$at]['snapshot'] = $current;
             $json = json_encode($doc, JSON_PRETTY_PRINT | JSON_UNESCAPED_SLASHES | JSON_THROW_ON_ERROR);
             Manifest::parse($json, $this->mountRoot); // never store an index a restore could not read
             $saved = $restic->backupDocument(substr($run, 4), Manifest::ITEM_ID, Manifest::FILENAME, $json, $index['time']);
             if ($restic->dump($saved['snapshot'], '/' . Manifest::FILENAME) !== $json) {
                 throw new \RuntimeException('the new index could not be read back, so nothing was removed from this backup');
             }
-            if ($new !== '') {
-                $restic->forgetSnapshots([$old]);
-            }
+            $pointedAt[$run][$current] = ($pointedAt[$run][$current] ?? 0) + 1;
+            $finished[$run] = true;
+            // The old index goes first: while it exists, the copy it points at must too.
             $restic->forgetSnapshots([$index['id']]);
+            $pointedAt[$run][$old]--;
             $this->state->log('Removed from the backup of ' . substr($index['time'], 0, 16));
-            $this->remember(substr($run, 4), $destId, $itemId, $folder, $old, $doc['items'][$at]['snapshot'], $index['id'], $saved['snapshot'],
-                $new === '' ? null : $restic->restoreSize($new));
+            $size = null;
+            try {
+                $size = $new === '' ? null : $restic->restoreSize($new);
+            } catch (Throwable) {
+                // Only for the size shown in the history.
+            }
+            $this->remember(substr($run, 4), $destId, $itemId, $old, $current, $index['id'], $saved['snapshot'], $size);
             $changed++;
         }
-        if ($changed > 0 && !($this->cancelled)()) {
+
+        // Copies of the item that no index of their backup points at any more: the ones just replaced,
+        // and any left behind when an earlier removal was interrupted.
+        $loose = [];
+        foreach ($copies as $copy) {
+            $run = self::runOf($copy);
+            if ($run !== '' && isset($finished[$run]) && ($pointedAt[$run][$copy['id']] ?? 0) <= 0) {
+                $loose[] = $copy['id'];
+            }
+        }
+        if (($this->cancelled)()) {
+            return;
+        }
+        $restic->forgetSnapshots($loose);
+        if ($loose !== [] || $cleared > 0) {
             $this->state->step("Freeing the space in $destName");
             $restic->prune();
         }
-        return $changed;
     }
 
     /**
-     * Keeps this server's own record of the backup in step with what is stored.
+     * Keeps this server's own record of the backup pointing at what is stored.
      */
-    private function remember(string $runId, string $destId, string $itemId, string $folder, string $old, string $new, string $oldIndex, string $newIndex, ?int $size): void
+    private function remember(string $runId, string $destId, string $itemId, string $old, string $new, string $oldIndex, string $newIndex, ?int $size): void
     {
-        $this->history->change(static function (array $runs) use ($runId, $destId, $itemId, $folder, $old, $new, $oldIndex, $newIndex, $size): array {
+        $this->history->change(static function (array $runs) use ($runId, $destId, $itemId, $old, $new, $oldIndex, $newIndex, $size): array {
             foreach ($runs as &$run) {
                 if (($run['id'] ?? '') !== $runId || !is_array($run['items'] ?? null)) {
                     continue;
@@ -175,7 +229,6 @@ final class PurgeJob
                 foreach ($run['items'] as &$item) {
                     if (($item['id'] ?? '') === $itemId && ($item['snapshots'][$destId] ?? '') === $old) {
                         $item['snapshots'][$destId] = $new;
-                        $item['paths'] = array_values(array_diff((array) ($item['paths'] ?? []), [$folder]));
                         if ($size !== null) {
                             $item['bytesTotal'] = $size;
                         }

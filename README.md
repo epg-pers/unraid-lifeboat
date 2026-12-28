@@ -82,7 +82,8 @@ include it; a large share is measured in the background and its size appears whe
 Unticking a folder only stops future backups from including it. Once the change is saved, a folder
 that is still in earlier backups gets a **Remove from existing backups** button. It asks first,
 because it cannot be undone, then takes that folder out of every backup and frees the space. The
-rest of the container's folders, and everything else, stay as they were.
+rest of the container's folders, and everything else, stay as they were. A folder that contains,
+or lies inside, another folder you still back up cannot be removed on its own.
 
 ![Settings: destinations, the list of things to back up, schedule, retention, alerts](docs/images/choose.png)
 

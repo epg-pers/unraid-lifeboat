@@ -133,32 +133,97 @@ final class PurgeJobTest extends TestCase
         self::assertSame([$this->dir . '/config', $this->dir . '/media-kept'], $newest['container:cam']['paths']);
     }
 
-    public function testARemovalThatWasInterruptedIsFinishedByRunningItAgain(): void
+    /**
+     * @return array<string,array{int}>
+     */
+    public static function interruptions(): array
+    {
+        return ['while removing the old index' => [1], 'while removing the old copy' => [2]];
+    }
+
+    #[\PHPUnit\Framework\Attributes\DataProvider('interruptions')]
+    public function testARemovalThatWasInterruptedIsFinishedByRunningItAgain(int $failAt): void
     {
         $worker = new Worker($this->env->app);
         $this->configure(['config', 'media']);
         self::assertSame(Worker::EXIT_OK, $worker->main(['backup', '--trigger', 'manual']));
         $this->configure(['config']);
 
-        // The copy without the folder and its index are written, then removing the old ones fails.
-        $this->env->runner->failOn = 'forget';
-        self::assertSame(Worker::EXIT_FAILED, $worker->main(['purge', '--item', 'container:cam', '--folder', $this->media]));
+        $forgets = 0;
+        $this->env->runner->onRun = function (array $argv) use (&$forgets, $failAt): void {
+            if (in_array('forget', $argv, true)) {
+                $this->env->runner->failOn = ++$forgets === $failAt ? 'forget' : null;
+            }
+        };
+        $worker->main(['purge', '--item', 'container:cam', '--folder', $this->media]);
+        $this->env->runner->onRun = null;
         $this->env->runner->failOn = null;
-        self::assertSame('failed', $this->env->app->history->all()[0]['status']);
+        self::assertContains($this->env->app->history->all()[0]['status'], ['failed', 'warning']);
+        self::assertStringContainsString('run it again', $this->env->app->history->all()[0]['message']);
 
-        // Nothing is lost in between: the backup still restores.
+        // Whatever state that left, every backup listed can be read and restored: no index points at a copy that is gone.
         $api = new Api($this->env->app, function (array $args): void {
             $this->launched[] = $args;
         });
+        $stored = array_column($this->restic()->snapshots([Restic::TAG, Restic::itemTag('container:cam')]), 'id');
         foreach ($api->handle('runs', ['destinationId' => 'local'])['runs'] as $run) {
-            self::assertArrayHasKey('container:cam', array_column($api->handle('run', ['destinationId' => 'local', 'snapshot' => $run['snapshot']])['items'], null, 'id'));
+            $doc = json_decode($this->restic()->dump($run['snapshot'], '/manifest.json'), true);
+            $cam = array_column($doc['items'], null, 'id')['container:cam'];
+            self::assertContains($cam['snapshot'], $stored);
         }
+        file_put_contents($this->dir . '/config/settings.json', 'damaged');
+        $runs = $api->handle('runs', ['destinationId' => 'local'])['runs'];
+        $api->handle('restore', ['destinationId' => 'local', 'snapshot' => $runs[0]['snapshot'], 'items' => ['container:cam']]);
+        self::assertSame(Worker::EXIT_OK, $worker->main($this->launched[0]));
+        self::assertSame('{"a":1}', file_get_contents($this->dir . '/config/settings.json'));
 
         self::assertSame(Worker::EXIT_OK, $worker->main(['purge', '--item', 'container:cam', '--folder', $this->media]));
         self::assertCount(1, $api->handle('runs', ['destinationId' => 'local'])['runs'], 'one backup, listed once');
         $copies = $this->storedCopies();
-        self::assertCount(1, $copies);
+        self::assertCount(1, $copies, 'and one copy of the container, without the folder');
         self::assertSame(['config/settings.json'], array_keys($copies[0]));
+        $backup = array_values(array_filter($this->env->app->history->all(), static fn (array $r): bool => $r['type'] === 'backup'))[0];
+        self::assertSame([$this->dir . '/config'], array_column($backup['items'], null, 'id')['container:cam']['paths'], 'the button goes once it is true everywhere');
+    }
+
+    public function testAFolderInsideOrAroundOneThatIsKeptIsNeverRemoved(): void
+    {
+        file_put_contents($this->dir . '/media/keep.txt', 'wanted');
+        $worker = new Worker($this->env->app);
+        // The whole container folder and its media folder were both saved.
+        $this->env->config(['container:cam' => ['enabled' => true, 'mode' => 'stop', 'paths' => [$this->dir, $this->media]]]);
+        self::assertSame(Worker::EXIT_OK, $worker->main(['backup', '--trigger', 'manual']));
+        $before = $this->storedCopies();
+        $api = new Api($this->env->app, function (array $args): void {
+            $this->launched[] = $args;
+        });
+
+        // Unticking the inner one: taking it out would leave a backup whose restore deletes the live media folder.
+        $this->env->config(['container:cam' => ['enabled' => true, 'mode' => 'stop', 'paths' => [$this->dir]]]);
+        try {
+            $api->handle('purgeFolder', ['itemId' => 'container:cam', 'path' => $this->media]);
+            self::fail('refused');
+        } catch (\InvalidArgumentException $e) {
+            self::assertStringContainsString('lies inside', $e->getMessage());
+        }
+        // Unticking the outer one: taking it out would take the inner folder's files with it.
+        $this->env->config(['container:cam' => ['enabled' => true, 'mode' => 'stop', 'paths' => [$this->media]]]);
+        try {
+            $api->handle('purgeFolder', ['itemId' => 'container:cam', 'path' => $this->dir]);
+            self::fail('refused');
+        } catch (\InvalidArgumentException) {
+            self::assertSame([], $this->launched);
+        }
+
+        // Even asked for directly, a backup that holds both is left as it is.
+        foreach ([$this->dir, $this->media] as $folder) {
+            self::assertSame(Worker::EXIT_OK, $worker->main(['purge', '--item', 'container:cam', '--folder', $folder]));
+            $last = $this->env->app->history->all()[0];
+            self::assertSame('warning', $last['status']);
+            self::assertStringContainsString('contains it or lies inside it', $last['message']);
+        }
+        self::assertSame($before, $this->storedCopies());
+        self::assertSame('wanted', $before[0]['media/keep.txt']);
     }
 
     public function testTheOnlyFolderOfAnItemIsLeftAloneAndTheRequestIsChecked(): void
@@ -195,5 +260,7 @@ final class PurgeJobTest extends TestCase
         self::assertSame('warning', $last['status']);
         self::assertStringContainsString('only folder saved', $last['message']);
         self::assertArrayHasKey('media/clip[1].bin', $this->storedCopies()[0], 'that backup is untouched');
+        $backup = array_values(array_filter($this->env->app->history->all(), static fn (array $r): bool => $r['type'] === 'backup'))[0];
+        self::assertSame([$this->media], array_column($backup['items'], null, 'id')['container:cam']['paths'], 'and this server still knows the folder is in it');
     }
 }

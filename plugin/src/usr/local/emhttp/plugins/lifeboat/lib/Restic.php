@@ -14,6 +14,11 @@ final class Restic
 {
     public const HOST = 'lifeboat';
     public const TAG = 'lifeboat';
+    /** How long to wait for another program to finish with the repository before giving up. */
+    private const LOCK_WAIT = '5m';
+
+    /** @var array<string,string> set around a single call that needs it */
+    private array $callEnv = [];
 
     /**
      * @param array<string,string> $env
@@ -129,9 +134,15 @@ final class Restic
             '--stdin', '--stdin-filename', $filename];
         if ($time !== null) {
             // A document that replaces an older one keeps its date, so the backup stays where it was in the list.
-            array_push($args, '--time', (new \DateTimeImmutable($time))->setTimezone(new \DateTimeZone(date_default_timezone_get()))->format('Y-m-d H:i:s'));
+            // Given and read as UTC, so it does not depend on which time zone PHP and the engine each think they are in.
+            array_push($args, '--time', (new \DateTimeImmutable($time))->setTimezone(new \DateTimeZone('UTC'))->format('Y-m-d H:i:s'));
+            $this->callEnv = ['TZ' => 'UTC'];
         }
-        return $this->runBackup($args, $content, null);
+        try {
+            return $this->runBackup($args, $content, null);
+        } finally {
+            $this->callEnv = [];
+        }
     }
 
     /**
@@ -141,17 +152,15 @@ final class Restic
      */
     public function rewriteWithout(string $snapshot, string $folder): string
     {
+        $before = array_column($this->snapshots(), 'id', 'id');
         // The engine reads this as a pattern, so characters with a meaning in patterns are taken literally.
-        $result = $this->must($this->exec(['rewrite', '--exclude', addcslashes($folder, '\\*?['), '--', $snapshot], null, null, $this->quickTimeout * 30));
-        if (preg_match('/saved new snapshot ([0-9a-f]{8,64})/', $result->stdout . $result->stderr, $match) !== 1) {
-            return '';
+        $this->must($this->exec(['rewrite', '--retry-lock', self::LOCK_WAIT, '--exclude', addcslashes($folder, '\\*?['), '--', $snapshot], null, null, $this->quickTimeout * 30));
+        // Found by looking, not by reading the engine's messages, whose wording is not a promise.
+        $made = array_values(array_filter(array_column($this->snapshots(), 'id'), static fn (string $id): bool => !isset($before[$id])));
+        if (count($made) > 1) {
+            throw new ResticException('more than one new copy appeared, so nothing further was changed');
         }
-        foreach ($this->snapshots() as $snap) {
-            if (str_starts_with($snap['id'], $match[1])) {
-                return $snap['id'];
-            }
-        }
-        throw new ResticException('the rewritten copy could not be found');
+        return $made[0] ?? '';
     }
 
     /**
@@ -159,15 +168,16 @@ final class Restic
      */
     public function forgetSnapshots(array $snapshots): void
     {
-        if ($snapshots !== []) {
-            $this->must($this->exec(array_merge(['forget', '--'], $snapshots), null, null, $this->quickTimeout * 5));
+        foreach (array_chunk($snapshots, 200) as $chunk) {
+            $this->must($this->exec(array_merge(['forget', '--retry-lock', self::LOCK_WAIT, '--'], $chunk), null, null, $this->quickTimeout * 5));
         }
     }
 
     /** Deletes stored data that no snapshot uses any more. */
     public function prune(): void
     {
-        $this->must($this->exec(['prune']));
+        // The web UI reads the destination's size now and then; wait for it rather than give up.
+        $this->must($this->exec(['prune', '--retry-lock', self::LOCK_WAIT]));
     }
 
     /** How many bytes a restore of this snapshot would write. */
@@ -427,7 +437,7 @@ final class Restic
             $argv[] = $option;
         }
         array_push($argv, ...$args);
-        return $this->runner->run($argv, $this->env + ['RESTIC_PASSWORD' => $this->password, 'RESTIC_PROGRESS_FPS' => '1'], $stdin, $onLine, $timeout);
+        return $this->runner->run($argv, $this->callEnv + $this->env + ['RESTIC_PASSWORD' => $this->password, 'RESTIC_PROGRESS_FPS' => '1'], $stdin, $onLine, $timeout);
     }
 
     private function must(ProcResult $result): ProcResult

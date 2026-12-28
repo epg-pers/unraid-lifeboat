@@ -337,6 +337,12 @@ final class Api
             // Otherwise tonight's backup would put it straight back.
             throw new InvalidArgumentException('That folder is still ticked for backup. Untick it and save the settings first.');
         }
+        foreach ((array) ($config['items'][$itemId]['paths'] ?? []) as $kept) {
+            if (PurgeJob::overlap((string) $kept, $path)) {
+                // Removing it would take the kept folder's files too, or leave backups whose restore deletes what they do not hold.
+                throw new InvalidArgumentException("That folder contains, or lies inside, $kept, which is still backed up. It cannot be removed on its own.");
+            }
+        }
         $this->spawn(['purge', '--item', $itemId, '--folder', $path]);
         return ['started' => true];
     }
