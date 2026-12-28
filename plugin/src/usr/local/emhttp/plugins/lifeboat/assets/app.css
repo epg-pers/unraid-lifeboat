@@ -141,6 +141,7 @@
 .lb-banner { border-radius: 10px; padding: 10px 14px; margin: 10px 0; border: 1px solid var(--lb-line); }
 .lb-banner-warn { border-color: var(--lb-warn); background: rgba(230, 119, 0, 0.12); }
 .lb-banner-bad { border-color: var(--lb-bad); background: rgba(224, 49, 49, 0.12); }
+.lb-banner-info { border-color: var(--lb-accent); background: rgba(34, 139, 230, 0.12); align-items: center; }
 .lb-overlay { position: fixed; inset: 0; z-index: 10000; display: flex; align-items: center; justify-content: center; background: rgba(0, 0, 0, 0.55); padding: 16px; }
 .lb-dialog { width: 100%; max-width: 480px; max-height: 85vh; overflow: auto; border-radius: 14px; padding: 22px; background: #1f2328; color: #f1f3f5; box-shadow: 0 20px 60px rgba(0, 0, 0, 0.5); }
 .lb-dialog ul { margin: 0 0 10px; padding-left: 20px; }

@@ -30,6 +30,7 @@ final class App
     public readonly Schedule $schedule;
     public readonly Inventory $inventory;
     public readonly Maintenance $maintenance;
+    public readonly Updater $updater;
 
     /**
      * @param bool $cancellable true in the background worker, where pressing Cancel must stop the
@@ -50,6 +51,7 @@ final class App
         $this->history = new History($this->paths);
         $this->schedule = new Schedule($this->paths, $this->runner);
         $this->inventory = new Inventory($this->paths, $this->containers, $this->vms);
+        $this->updater = new Updater($this->paths, $this->runner);
         $this->maintenance = new Maintenance($this->paths, $this->destinations, $this->history, $this->notifier);
     }
 

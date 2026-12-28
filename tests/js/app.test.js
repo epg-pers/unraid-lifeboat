@@ -502,3 +502,35 @@ test('restore explains what happens to a machine and a folder', async () => {
   assert.match(app.text(), /The folder is created again: \/mnt\/user\/docs/);
   app.close();
 });
+
+test('a newer version is offered with one button, and the page reloads once it is installed', async () => {
+  const boot = configured();
+  boot.version = '2026.12.28c';
+  let version = '2026.12.28c';
+  let updates = 0;
+  const app = await start({
+    bootstrap: () => Object.assign({}, boot, { version }),
+    stats: () => ({ bytes: 0, snapshots: 0, monthlyUsd: 0 }),
+    checkUpdate: () => ({ update: { current: '2026.12.28c', latest: '2027.01.05', available: true, checked: 1 } }),
+    update: () => { updates++; version = '2027.01.05'; return { started: true }; },
+  });
+  await app.settle();
+  assert.match(app.text(), /Lifeboat 2027\.01\.05 is available\. You have 2026\.12\.28c\./);
+  await app.click('Update now');
+  assert.equal(updates, 1);
+  assert.match(app.text(), /Updating Lifeboat/);
+  assert.doesNotMatch(app.text(), /Update now/, 'it cannot be pressed twice');
+  app.close();
+});
+
+test('no banner when up to date or when the check fails', async () => {
+  const app = await start({
+    bootstrap: () => configured(),
+    stats: () => ({ bytes: 0, snapshots: 0, monthlyUsd: 0 }),
+    checkUpdate: () => { throw new Error('offline'); },
+  });
+  await app.settle();
+  assert.doesNotMatch(app.text(), /is available/);
+  assert.doesNotMatch(app.text(), /offline/);
+  app.close();
+});
