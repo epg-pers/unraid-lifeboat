@@ -326,22 +326,21 @@ final class Api
      */
     private function folderSizes(array $paths): array
     {
-        // Only folders this server itself offers: a container's, or one already chosen in the settings.
-        $offered = [];
-        foreach ($this->app->inventory->items()['items'] as $item) {
-            foreach (array_merge($item['dataPaths'] ?? [], $item['otherPaths'] ?? []) as $path) {
-                $offered[(string) $path] = true;
-            }
-        }
-        foreach ($this->app->config->load()['items'] ?? [] as $item) {
-            foreach ($item['paths'] ?? [] as $path) {
-                $offered[(string) $path] = true;
-            }
-        }
         $wanted = [];
         foreach ($paths as $path) {
-            if (is_string($path) && isset($offered[$path]) && count($wanted) < FolderSizes::MOST) {
+            if (is_string($path) && count($wanted) < FolderSizes::MOST) {
                 $wanted[$path] = true;
+            }
+        }
+        // A folder measured before was allowed then. Only new ones are checked, which means listing
+        // the containers: too slow to repeat every time the page asks how the measuring is going.
+        $new = $this->app->folderSizes->unknown(array_map('strval', array_keys($wanted)));
+        if ($new !== []) {
+            $offered = $this->offeredFolders();
+            foreach ($new as $path) {
+                if (!isset($offered[$path]) && !$this->couldBeAdded($path)) {
+                    unset($wanted[$path]);
+                }
             }
         }
         $known = $this->app->folderSizes->ask(array_map('strval', array_keys($wanted)), time());
@@ -353,6 +352,39 @@ final class Api
             }
         }
         return ['sizes' => $known['sizes']];
+    }
+
+    /**
+     * The folders of every container, and those already chosen in the settings.
+     *
+     * @return array<string,true>
+     */
+    private function offeredFolders(): array
+    {
+        $offered = [];
+        foreach ($this->app->inventory->items()['items'] as $item) {
+            foreach (array_merge($item['dataPaths'] ?? [], $item['otherPaths'] ?? []) as $path) {
+                $offered[(string) $path] = true;
+            }
+        }
+        foreach ($this->app->config->load()['items'] ?? [] as $item) {
+            foreach ($item['paths'] ?? [] as $path) {
+                $offered[(string) $path] = true;
+            }
+        }
+        return $offered;
+    }
+
+    /** Whether the folder chooser would accept this folder: one just added is not in the settings yet. */
+    private function couldBeAdded(string $path): bool
+    {
+        $root = (string) realpath($this->app->paths->mountRoot);
+        try {
+            $real = realpath(Config::cleanFolder($path, $this->app->paths->mountRoot));
+        } catch (InvalidArgumentException) {
+            return false;
+        }
+        return $root !== '' && $real !== false && is_dir($real) && str_starts_with($real, $root . '/');
     }
 
     /**

@@ -165,7 +165,9 @@ the page never waits for it:
 - The page asks again every few seconds until nothing is waiting.
 
 Answers are kept in the state folder in memory (`/var/lib/lifeboat`), not on the flash drive.
-Only folders the server itself offers are measured. The size is of the files as they are, before
+Only folders the server itself offers are measured, or ones the folder chooser would accept
+(a folder just added is not in the settings yet). While a folder is measured again, its last
+figure stays on show. The size is of the files as they are, before
 exclusions, compression and deduplication.
 
 ## Updates

@@ -701,3 +701,38 @@ test('folder sizes that cannot be fetched say so quietly', async () => {
   assert.equal(app.window.document.querySelector('.lb-toast-error, .lb-toast.lb-bad'), null, 'no error is raised for a missing size');
   app.close();
 });
+
+test('redrawing the list while sizes are being fetched does not start a second round of asking', async () => {
+  const boot = configured();
+  boot.config.items['folder:docs'] = { enabled: true, mode: 'live', name: 'docs', paths: ['/mnt/user/docs'], excludes: [] };
+  let release;
+  let answers = 0;
+  const app = await start({
+    bootstrap: () => boot,
+    stats: () => ({ bytes: 0, snapshots: 0, monthlyUsd: 0 }),
+    checkUpdate: () => ({ update: {} }),
+    folderSizes: () => new Promise((resolve) => { release = () => { answers++; resolve({ sizes: answers === 1 ? {} : { '/mnt/user/docs': { state: 'done', bytes: 1e9 } } }); }; }),
+  });
+  await app.click('Settings');
+  await app.settle();
+  const asked = () => app.calls.filter((c) => c.action === 'folderSizes').length;
+  assert.equal(asked(), 1);
+  // Redrawn twice while the answer is still on its way.
+  await app.click('Dashboard');
+  await app.click('Settings');
+  await app.settle();
+  assert.equal(asked(), 1, 'still one request');
+  release();
+  await app.settle();
+  assert.match(app.text(), /docs · size unknown/, 'a folder the server says nothing about');
+
+  // Shown again: tried again, since the first failure may have been passing.
+  await app.click('Dashboard');
+  await app.click('Settings');
+  await app.settle();
+  assert.equal(asked(), 2);
+  release();
+  await app.settle();
+  assert.match(app.text(), /docs · 1\.0 GB/);
+  app.close();
+});

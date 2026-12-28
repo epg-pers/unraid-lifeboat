@@ -44,7 +44,8 @@ final class FolderSizes
                 $entry = $all[$folder] ?? null;
                 $age = $entry === null ? PHP_INT_MAX : $now - $entry['at'];
                 if ($entry === null || $age < 0 || $age > ($entry['state'] === 'waiting' ? self::WAITING : self::FRESH)) {
-                    $entry = ['state' => 'waiting', 'bytes' => null, 'at' => $now];
+                    // The last figure is kept on show while a newer one is worked out.
+                    $entry = ['state' => 'waiting', 'bytes' => $entry['bytes'] ?? null, 'at' => $now];
                     $all[$folder] = $entry;
                     $queued = true;
                 }
@@ -57,40 +58,59 @@ final class FolderSizes
     }
 
     /**
+     * Which of these folders have never been asked about.
+     *
+     * @param list<string> $folders
+     * @return list<string>
+     */
+    public function unknown(array $folders): array
+    {
+        $all = $this->all();
+        return array_values(array_filter($folders, static fn (string $f): bool => !isset($all[$f])));
+    }
+
+    /**
      * Measures every folder that is waiting, one at a time. Run by the background worker.
      */
     public function measureWaiting(): void
     {
         Files::ensureDir($this->paths->stateDir);
-        // One at a time: two would only compete for the same disks.
-        $lock = fopen($this->paths->stateDir . '/sizes.worker.lock', 'c');
-        if ($lock === false || !flock($lock, LOCK_EX)) {
-            return;
-        }
-        try {
-            $tried = [];
-            while (true) {
-                $next = null;
-                foreach ($this->all() as $folder => $entry) {
-                    if ($entry['state'] === 'waiting' && !isset($tried[$folder])) {
-                        $next = (string) $folder;
-                        break;
-                    }
-                }
-                if ($next === null) {
-                    return;
-                }
-                $tried[$next] = true;
-                $result = $this->measure($next);
-                $this->change(static function (array $all) use ($next, $result): array {
-                    $all[$next] = $result + ['at' => time()];
-                    return $all;
-                });
+        $tried = [];
+        do {
+            // One at a time: two would only compete for the same disks. A second worker leaves
+            // at once, because the first one picks up whatever is added while it runs.
+            $lock = fopen($this->paths->stateDir . '/sizes.worker.lock', 'c');
+            if ($lock === false || !flock($lock, LOCK_EX | LOCK_NB)) {
+                return;
             }
-        } finally {
-            flock($lock, LOCK_UN);
-            fclose($lock);
+            try {
+                while (($next = $this->nextWaiting($tried)) !== null) {
+                    $tried[$next] = true;
+                    $result = $this->measure($next);
+                    $this->change(static function (array $all) use ($next, $result): array {
+                        $all[$next] = $result + ['at' => time()];
+                        return $all;
+                    });
+                }
+            } finally {
+                flock($lock, LOCK_UN);
+                fclose($lock);
+            }
+            // A folder queued in the instant between the last look and letting go would otherwise be left.
+        } while ($this->nextWaiting($tried) !== null);
+    }
+
+    /**
+     * @param array<string,true> $tried
+     */
+    private function nextWaiting(array $tried): ?string
+    {
+        foreach ($this->all() as $folder => $entry) {
+            if ($entry['state'] === 'waiting' && !isset($tried[$folder])) {
+                return (string) $folder;
+            }
         }
+        return null;
     }
 
     /**

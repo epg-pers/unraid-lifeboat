@@ -248,8 +248,7 @@ final class ApiTest extends TestCase
     public function testFolderSizesAreOnlyGivenForFoldersThisServerOffers(): void
     {
         $dir = $this->env->container('app', ['f' => 'x']);
-        // Offered by the container itself, not yet chosen in the settings.
-        $this->env->config([]);
+        $this->env->config(['container:app' => ['enabled' => true, 'mode' => 'stop', 'paths' => [$dir]]]);
 
         $answer = $this->api->handle('folderSizes', ['paths' => [$dir, '/etc', '/root/.ssh', 7, ['x']]]);
         self::assertSame([$dir], array_keys($answer['sizes']));
@@ -258,6 +257,13 @@ final class ApiTest extends TestCase
 
         $this->api->handle('folderSizes', ['paths' => [$dir]]);
         self::assertCount(1, $this->launched, 'and only one');
+
+        // A folder just added in the page is not in the settings yet, but the chooser would accept it.
+        $root = $this->env->paths->mountRoot;
+        mkdir($root . '/user/new', 0700, true);
+        symlink('/etc', $root . '/user/sneaky');
+        $more = $this->api->handle('folderSizes', ['paths' => [$root . '/user/new', $root . '/user', $root . '/user/sneaky', $root . '/user/absent', $root . '/user/new/../../..']]);
+        self::assertSame([$root . '/user/new'], array_keys($more['sizes']));
         self::assertSame([], $this->api->handle('folderSizes', ['paths' => 'not a list'])['sizes']);
     }
 }

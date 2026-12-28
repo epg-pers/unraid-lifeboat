@@ -9,7 +9,7 @@
   const CSRF = root.dataset.csrf || '';
   const API = root.dataset.api || '/plugins/lifeboat/api.php';
   const WEEKDAYS = ['Sunday', 'Monday', 'Tuesday', 'Wednesday', 'Thursday', 'Friday', 'Saturday'];
-  const S = { boot: null, tab: 'dashboard', mode: 'main', wizard: null, restore: null, settings: null, stats: {}, statsPending: {}, statsRound: 0, sizes: {}, sizeWanted: {}, sizeTimer: null, sizeRounds: 0, updateAsked: false, updating: '', screen: '', kit: null, showLog: false, polling: null, loadError: '' };
+  const S = { boot: null, tab: 'dashboard', mode: 'main', wizard: null, restore: null, settings: null, stats: {}, statsPending: {}, statsRound: 0, sizes: {}, sizeWanted: {}, sizeLoop: false, sizeRounds: 0, updateAsked: false, updating: '', screen: '', kit: null, showLog: false, polling: null, loadError: '' };
 
   // ---------- plumbing ----------
 
@@ -82,11 +82,20 @@
    * person: a size is a convenience.
    */
   function askSizes(paths) {
-    paths.forEach(function (p) { if (!S.sizes[p]) { S.sizes[p] = { state: 'waiting', bytes: null }; S.sizeWanted[p] = true; S.sizeRounds = 0; } });
+    paths.forEach(function (p) {
+      // A folder whose size could not be had is tried again when it is next shown.
+      if (!S.sizes[p] || (S.sizes[p].state === 'failed' && !S.sizeWanted[p])) {
+        S.sizes[p] = { state: 'waiting', bytes: null };
+        S.sizeWanted[p] = true;
+        S.sizeRounds = 0;
+      }
+    });
     showSizes();
-    if (S.sizeTimer || Object.keys(S.sizeWanted).length === 0) return;
+    // One loop at a time, including while a request is on its way.
+    if (S.sizeLoop || Object.keys(S.sizeWanted).length === 0) return;
+    S.sizeLoop = true;
+    const giveUp = function (list) { list.forEach(function (p) { S.sizes[p] = { state: 'failed', bytes: null }; delete S.sizeWanted[p]; }); };
     const round = async function () {
-      S.sizeTimer = null;
       const wanted = Object.keys(S.sizeWanted);
       try {
         const sizes = (await api('folderSizes', { paths: wanted })).sizes || {};
@@ -95,13 +104,15 @@
           if (S.sizes[p].state !== 'waiting') delete S.sizeWanted[p];
         });
       } catch {
-        wanted.forEach(function (p) { S.sizes[p] = { state: 'failed', bytes: null }; delete S.sizeWanted[p]; });
+        giveUp(wanted);
       }
-      showSizes();
       S.sizeRounds++;
-      if (Object.keys(S.sizeWanted).length > 0 && S.sizeRounds < 400) S.sizeTimer = setTimeout(round, 3000);
+      // After twenty minutes, stop rather than leave "measuring" on the page for good.
+      if (S.sizeRounds >= 400) giveUp(Object.keys(S.sizeWanted));
+      showSizes();
+      if (Object.keys(S.sizeWanted).length > 0) setTimeout(round, 3000); else S.sizeLoop = false;
     };
-    S.sizeTimer = setTimeout(round, 0);
+    setTimeout(round, 0);
   }
 
   function day(unix) {

@@ -213,7 +213,8 @@
   function sizeText(size) {
     if (!size) return '';
     if (size.state === 'done') return formatBytes(size.bytes);
-    if (size.state === 'waiting') return 'measuring…';
+    // An older figure stays on show while a newer one is worked out.
+    if (size.state === 'waiting') return size.bytes === null || size.bytes === undefined ? 'measuring…' : formatBytes(size.bytes);
     if (size.state === 'slow') return 'too large to measure quickly';
     if (size.state === 'missing') return 'no longer exists';
     return 'size unknown';

@@ -69,7 +69,9 @@ final class FolderSizesTest extends TestCase
         ]);
         $now = time();
 
+        self::assertSame([$a, $gone], $sizes->unknown([$a, $gone]));
         $first = $sizes->ask([$a, $b, $slow, $odd, $gone], $now);
+        self::assertSame([$this->env->root . '/never'], $sizes->unknown([$a, $this->env->root . '/never']), 'only folders never asked about');
         self::assertTrue($first['queued']);
         self::assertSame(['state' => 'waiting', 'bytes' => null], $first['sizes'][$a]);
         self::assertSame([], $this->ran, 'asking never measures: that would hold up the page');
@@ -105,6 +107,6 @@ final class FolderSizesTest extends TestCase
         self::assertSame('done', $sizes->ask([$a], time() + FolderSizes::FRESH - 60)['sizes'][$a]['state']);
         $stale = $sizes->ask([$a], time() + FolderSizes::FRESH + 60);
         self::assertTrue($stale['queued']);
-        self::assertSame('waiting', $stale['sizes'][$a]['state']);
+        self::assertSame(['state' => 'waiting', 'bytes' => 7], $stale['sizes'][$a], 'the old figure stays on show while a new one is worked out');
     }
 }
