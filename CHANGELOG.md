@@ -4,6 +4,13 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/). Ver
 
 ## [Unreleased]
 
+## [2026.12.28e]
+
+### Changed
+
+- First release from the public repository, under the MIT licence. Installing by link and updating
+  from inside Lifeboat now work. Nothing in the plugin itself changed.
+
 ## [2026.12.28d]
 
 ### Added

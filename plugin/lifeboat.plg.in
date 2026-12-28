@@ -15,6 +15,9 @@
 
 <CHANGES>
 ### &version;
+- First public release, under the MIT licence. Installing by link and one-button updates now work.
+
+### 2026.12.28d
 - Container images: saved automatically when an image exists only on this server, optional for the rest.
 - Containers made without a template are created again from their saved settings.
 - New versions are offered inside Lifeboat with one button.
