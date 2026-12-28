@@ -1,0 +1,169 @@
+'use strict';
+
+/*
+ * Builds one self-contained page per screen: the real interface (app.css, util.js, app.js)
+ * driven by sample data instead of a server. dev/screenshots/render.sh turns them into the
+ * pictures in docs/images. Nothing here is real: names, sizes and dates are made up.
+ *
+ *   node dev/screenshots/build.js <output folder>
+ */
+
+const fs = require('node:fs');
+const path = require('node:path');
+
+const ROOT = path.join(__dirname, '../..');
+const ASSETS = path.join(ROOT, 'plugin/src/usr/local/emhttp/plugins/lifeboat/assets');
+const PROVIDERS = path.join(ASSETS, '../providers');
+const out = process.argv[2];
+if (!out) throw new Error('Usage: node dev/screenshots/build.js <output folder>');
+
+const NOW = Math.floor(Date.UTC(2027, 0, 12, 9, 30) / 1000);
+const DAY = 86400;
+const providers = fs.readdirSync(PROVIDERS).map((f) => JSON.parse(fs.readFileSync(path.join(PROVIDERS, f), 'utf8'))).sort((a, b) => a.order - b.order);
+
+const container = (name, image, extra) => Object.assign({
+  id: 'container:' + name, type: 'container', name, detail: image, available: true, running: true, recommended: true,
+  dataPaths: ['/mnt/user/appdata/' + name], otherPaths: [], keepRunning: false, localImage: false, imageSize: 412000000, hasTemplate: true,
+}, extra);
+const inventory = [
+  { id: 'flash', type: 'flash', name: 'Unraid settings (flash drive)', detail: 'Shares, users, network, plugins, Docker templates and your licence key.', available: true, recommended: true },
+  { id: 'vms', type: 'vms', name: 'Virtual machine definitions', detail: 'The settings of each virtual machine. To include a machine\'s disks, tick the machine itself.', available: true, recommended: true },
+  container('adguard', 'adguard/adguardhome:latest', { keepRunning: true, imageSize: 71000000 }),
+  container('jellyfin', 'lscr.io/linuxserver/jellyfin:latest', { otherPaths: ['/mnt/user/media'], imageSize: 893000000 }),
+  container('nextcloud', 'lscr.io/linuxserver/nextcloud:latest', { imageSize: 644000000 }),
+  container('printer-cam', 'printer-cam:latest', { localImage: true, imageSize: 78500000, hasTemplate: false }),
+  container('vaultwarden', 'vaultwarden/server:latest', { imageSize: 236000000 }),
+  { id: 'vm:Home Assistant', type: 'vm', name: 'Home Assistant', detail: 'Virtual machine with one virtual disk. Copied while it keeps running.', available: true, running: true, recommended: false, sizeBytes: 44600000000 },
+  { id: 'vm:Windows 11', type: 'vm', name: 'Windows 11', detail: 'Virtual machine with 2 virtual disks.', available: true, running: false, recommended: false, sizeBytes: 128000000000 },
+];
+const chosen = {};
+inventory.forEach((i) => {
+  chosen[i.id] = { enabled: i.id !== 'vm:Windows 11', mode: i.keepRunning ? 'live' : 'stop', paths: i.type === 'container' ? i.dataPaths.slice() : [], excludes: [], image: 'auto' };
+});
+chosen['folder:documents'] = { enabled: true, mode: 'live', name: 'documents', paths: ['/mnt/user/documents'], excludes: [] };
+
+const run = (daysAgo, status, message, extra) => Object.assign({
+  id: 'r' + daysAgo, type: 'backup', trigger: 'schedule', status, message, started: NOW - daysAgo * DAY - 23400, finished: NOW - daysAgo * DAY - 23400 + 412,
+  bytesAdded: 184000000 + daysAgo * 9100000, items: inventory.slice(0, 8).map((i) => ({ id: i.id, name: i.name, status: 'success', message: '' })), destinations: {},
+}, extra);
+
+function boot(overrides) {
+  return Object.assign({
+    version: '2027.01.10', engineReady: true, hostname: 'tower', minPasswordLength: 12, dockerError: '', providers,
+    config: {
+      setupComplete: true, password: '', hasPassword: true,
+      destinations: [{ id: 'cloudflare-r2', name: 'Cloudflare R2', provider: 'r2', enabled: true,
+        settings: { account_id: '', bucket: 'tower-backups', access_key_id: '', secret_access_key: '', prefix: 'lifeboat' }, secretsSet: { secret_access_key: true } }],
+      items: chosen,
+      schedule: { enabled: true, frequency: 'daily', time: '03:00', weekday: 0 },
+      retention: { daily: 7, weekly: 4, monthly: 6 }, limits: { uploadKbps: 0, stopTimeout: 60 },
+      notify: { onSuccess: false, onFailure: true, staleDays: 3 }, verify: { checkWeekly: true, testRestoreMonthly: true },
+    },
+    items: inventory, job: null, nextBackup: NOW + 63000, lastGoodBackup: NOW - 23400,
+    history: [
+      run(0, 'success', 'Backup finished: 9 items saved.'),
+      run(1, 'success', 'Backup finished: 9 items saved.'),
+      run(2, 'warning', 'Backup finished with problems: 8 of 9 items saved.', { items: [{ id: 'container:nextcloud', name: 'nextcloud', status: 'warning', message: 'Some files could not be read: appdata/nextcloud/data/nextcloud.log: permission denied' }] }),
+      run(3, 'success', 'Backup finished: 9 items saved.'),
+      run(4, 'success', 'Restore finished: 1 item restored.', { type: 'restore', trigger: 'manual', bytesAdded: 0 }),
+    ],
+    maintenance: { lastCheck: NOW - 2 * DAY, lastCheckOk: true, lastTestRestore: NOW - 9 * DAY, lastTestRestoreOk: true },
+    flashCategories: {
+      docker_templates: { label: 'Docker templates', default: true, help: 'Needed to recreate containers.' },
+      shares: { label: 'Shares and users', default: true, help: 'Share settings, users and their passwords.' },
+      plugins: { label: 'Plugins', default: true, help: 'Installed plugins and their settings.' },
+      system: { label: 'Network and system settings', default: false, help: 'Leave off when the new server has different hardware.' },
+    },
+    update: { current: '2027.01.10', latest: '2027.01.10', available: false, checked: NOW },
+  }, overrides);
+}
+
+const restoreItems = [
+  { id: 'flash', type: 'flash', name: 'Unraid settings', paths: [], presentHere: true, hasTemplate: false },
+  { id: 'container:jellyfin', type: 'container', name: 'jellyfin', paths: ['/mnt/user/appdata/jellyfin'], presentHere: true, hasTemplate: true },
+  { id: 'container:nextcloud', type: 'container', name: 'nextcloud', paths: ['/mnt/user/appdata/nextcloud'], presentHere: false, hasTemplate: true },
+  { id: 'container:printer-cam', type: 'container', name: 'printer-cam', paths: ['/mnt/user/appdata/printer-cam'], presentHere: false, hasTemplate: false, hasSettings: true, hasImage: true },
+  { id: 'folder:documents', type: 'folder', name: 'documents', paths: ['/mnt/user/documents'], presentHere: true, hasTemplate: false },
+  { id: 'vm:Home Assistant', type: 'vm', name: 'Home Assistant', paths: [], presentHere: true, hasTemplate: true },
+];
+
+const answers = {
+  stats: { bytes: 61300000000, snapshots: 142, monthlyUsd: 0.77 },
+  checkUpdate: { update: { current: '2027.01.10', latest: '2027.01.10', available: false, checked: NOW } },
+  runs: { runs: [0, 1, 2, 3, 5, 6, 13].map((d) => ({ snapshot: 'abcdef12' + d, time: NOW - d * DAY - 23400 })) },
+  run: { created: '', hostname: 'tower', unraidVersion: '7.2.2', items: restoreItems },
+  job: { job: null },
+};
+
+/* Each scene: the data the page starts from, then what is clicked or opened before the picture is taken. */
+const scenes = {
+  // "height" is no longer used: each picture is sized to its page.
+  welcome: { height: 520, boot: boot({ config: Object.assign({}, boot().config, { setupComplete: false, hasPassword: false, destinations: [], items: {} }), history: [], lastGoodBackup: null, nextBackup: null }) },
+  wizard: { height: 760, boot: boot({ config: Object.assign({}, boot().config, { setupComplete: false, hasPassword: false, destinations: [], items: {} }), history: [], lastGoodBackup: null, nextBackup: null }),
+    steps: [['click', 'Get started']] },
+  dashboard: { height: 900, boot: boot({ update: { current: '2027.01.10', latest: '2027.01.12', available: true, checked: NOW } }),
+    answers: { checkUpdate: { update: { current: '2027.01.10', latest: '2027.01.12', available: true, checked: NOW } } } },
+  running: { height: 640, boot: boot({ job: { type: 'backup', status: 'running', step: 'Backing up Home Assistant', percent: 37, started: NOW - 754, itemIndex: 8, itemCount: 9,
+    bytesDone: 16500000000, bytesTotal: 44600000000, log: ['Stopping jellyfin', 'Starting jellyfin', 'Saving the image of printer-cam', 'Home Assistant: taking a snapshot so the machine keeps running'] } }),
+    answers: { job: null }, steps: [['click', 'Show details']] },
+  choose: { height: 1180, boot: boot(), steps: [['click', 'Settings'], ['open', 'printer-cam'], ['open', 'jellyfin']] },
+  restore: { height: 900, boot: boot(), steps: [['click', 'Restore']] },
+};
+
+const css = fs.readFileSync(path.join(ASSETS, 'app.css'), 'utf8');
+const util = fs.readFileSync(path.join(ASSETS, 'util.js'), 'utf8');
+const app = fs.readFileSync(path.join(ASSETS, 'app.js'), 'utf8');
+const safe = (code) => code.replace(/<\/script/g, '<\\/script');
+
+fs.mkdirSync(out, { recursive: true });
+Object.keys(scenes).forEach((name) => {
+  const scene = scenes[name];
+  const data = Object.assign({}, answers, scene.answers, { bootstrap: scene.boot });
+  if (name === 'running') data.job = { job: scene.boot.job };
+  const page = `<!doctype html><html><head><meta charset="utf-8"><title>${name}</title>
+<style>
+  /* A plain dark page standing in for the Unraid web UI around the plugin. */
+  html { background: #1c1b1b; }
+  body { margin: 0; padding: 26px 34px; background: #1c1b1b; color: #f2f2f2; font-family: system-ui, -apple-system, "Segoe UI", Roboto, sans-serif; }
+  .frame-title { font-size: 13px; letter-spacing: .08em; text-transform: uppercase; opacity: .55; margin: 0 0 18px; padding-bottom: 10px; border-bottom: 1px solid rgba(128,128,128,.28); }
+${css}
+</style></head><body>
+<p class="frame-title">Settings &nbsp;›&nbsp; Lifeboat</p>
+<div id="lifeboat-app" data-csrf="sample" data-api="/sample"></div>
+<script>
+  const DATA = ${safe(JSON.stringify(data))};
+  const STEPS = ${JSON.stringify(scene.steps || [])};
+  // The page believes it is this moment, so "3 hours ago" and "next backup" read sensibly whenever it is drawn.
+  const realNow = Date.now.bind(Date); const OFFSET = ${NOW} * 1000 - realNow();
+  Date.now = () => realNow() + OFFSET;
+  window.fetch = async (url, options) => {
+    const action = new URLSearchParams(options.body.toString()).get('action');
+    return { json: async () => (action in DATA ? { ok: true, data: DATA[action] } : { ok: false, error: 'Not part of this sample.' }) };
+  };
+</script>
+<script>${safe(util)}</script>
+<script>${safe(app)}</script>
+<script>
+  const wait = (ms) => new Promise((r) => setTimeout(r, ms));
+  (async () => {
+    await wait(300);
+    for (const [what, label] of STEPS) {
+      if (what === 'click') {
+        const hits = Array.from(document.querySelectorAll('button')).filter((b) => b.textContent.trim() === label);
+        if (hits.length === 0) { document.title = 'MISSING ' + label; return; }
+        hits[hits.length - 1].click();
+      } else {
+        const row = Array.from(document.querySelectorAll('.lb-item')).find((r) => r.querySelector('strong') && r.querySelector('strong').firstChild.textContent === label);
+        const details = row && row.querySelector('details');
+        if (!details) { document.title = 'MISSING ' + label; return; }
+        details.open = true;
+      }
+      await wait(300);
+    }
+    document.title = 'READY';
+  })();
+</script></body></html>`;
+  fs.writeFileSync(path.join(out, name + '.html'), page);
+  fs.writeFileSync(path.join(out, name + '.height'), String(scene.height));
+});
+console.log('Built ' + Object.keys(scenes).length + ' pages in ' + out);

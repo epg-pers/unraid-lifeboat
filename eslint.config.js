@@ -11,7 +11,7 @@ module.exports = [
     rules: { eqeqeq: 'error', 'no-var': 'error', 'prefer-const': 'error', 'no-implicit-globals': 'error' },
   },
   {
-    files: ['tests/js/**/*.js', 'eslint.config.js'],
+    files: ['tests/js/**/*.js', 'dev/**/*.js', 'eslint.config.js'],
     languageOptions: { ecmaVersion: 2022, sourceType: 'commonjs', globals: globals.node },
   },
 ];
