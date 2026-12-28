@@ -436,14 +436,24 @@
         ? info.detail + ' ' + U.formatBytes(info.sizeBytes) + ' on disk: the first backup uploads all of it, later ones only what changed.'
         : (info.detail || '') + (info.keepRunning ? ' · This server looks up names through it, so it is always copied while running.' : '');
       const allPaths = isContainer ? (info.dataPaths || []).concat(info.otherPaths || [], item.paths).filter(function (p, i, a) { return a.indexOf(p) === i; }) : [];
+      const image = { on: item.image === 'always' || (item.image !== 'never' && !!info.localImage) };
+      const summary = function () { return U.plural(item.paths.length, 'folder') + ' selected' + (image.on ? ', and its image' : ''); };
+      const size = info.imageSize ? ' (' + U.formatBytes(info.imageSize) + ')' : '';
       const details = isContainer ? el('details', { class: 'lb-folders' },
-        el('summary', { text: U.plural(item.paths.length, 'folder') + ' selected' }),
+        el('summary', { text: summary() }),
+        item.gone ? null : check(image, 'on', 'Save its image too' + size, info.localImage
+          ? 'This image exists only on this server, so it cannot be downloaded again. Leave this ticked.'
+          : 'Not needed: a restore downloads the image again. Tick it to keep your own copy in case it is ever withdrawn.', function () {
+          item.image = image.on ? 'always' : 'never';
+          details.querySelector('summary').textContent = summary();
+          onChange();
+        }),
         allPaths.length === 0 ? el('p', { class: 'lb-help', text: 'This container stores nothing outside itself, so there is nothing to back up.' }) : null,
         allPaths.map(function (path) {
           const state = { on: item.paths.indexOf(path) !== -1 };
           return check(state, 'on', path, (info.otherPaths || []).indexOf(path) !== -1 ? 'Shared or media folder. Usually large; leave off unless you need it.' : '', function () {
             item.paths = state.on ? item.paths.concat([path]) : item.paths.filter(function (p) { return p !== path; });
-            details.querySelector('summary').textContent = U.plural(item.paths.length, 'folder') + ' selected';
+            details.querySelector('summary').textContent = summary();
             onChange();
           });
         })) : null;

@@ -128,6 +128,45 @@ final class Restic
     }
 
     /**
+     * Stores whatever a command writes to its output as one file, without holding it in memory or on disk.
+     *
+     * @param list<string>                              $command
+     * @param (callable(array<string,mixed>):void)|null $onProgress
+     * @return array{snapshot:string,bytesAdded:int,bytesTotal:int,files:int,partial:bool,errors:list<string>}
+     */
+    public function backupOutput(string $runId, string $itemId, string $filename, array $command, ?callable $onProgress = null): array
+    {
+        $args = ['backup', '--json', '--host', self::HOST, '--tag', self::TAG, '--tag', self::itemTag($itemId), '--tag', self::runTag($runId)];
+        if ($this->uploadKbps > 0) {
+            $args[] = '--limit-upload';
+            $args[] = (string) $this->uploadKbps;
+        }
+        array_push($args, '--stdin-from-command', '--stdin-filename', $filename, '--', ...$command);
+        return $this->runBackup($args, null, $onProgress);
+    }
+
+    /**
+     * Hands one stored file to a command's input, without holding it in memory or on disk.
+     *
+     * @param list<string> $command
+     */
+    public function pipe(string $snapshot, string $file, array $command, int $timeout = 3600): void
+    {
+        Files::ensureDir($this->cacheDir);
+        $argv = [$this->binary, '--repo', $this->repository, '--cache-dir', $this->cacheDir];
+        foreach ($this->options as $option) {
+            $argv[] = '-o';
+            $argv[] = $option;
+        }
+        array_push($argv, 'dump', '--', $snapshot, $file);
+        // pipefail: a download that breaks off must not look like a complete file to the reader.
+        $script = 'set -o pipefail; ' . implode(' ', array_map('escapeshellarg', $argv)) . ' | ' . implode(' ', array_map('escapeshellarg', $command));
+        // Unraid has bash; a smaller system's own shell understands pipefail too.
+        $shell = is_executable('/bin/bash') ? '/bin/bash' : '/bin/sh';
+        $this->must($this->runner->run([$shell, '-c', $script], $this->env + ['RESTIC_PASSWORD' => $this->password], null, null, $timeout));
+    }
+
+    /**
      * @param list<string> $args
      * @param (callable(array<string,mixed>):void)|null $onProgress
      * @return array{snapshot:string,bytesAdded:int,bytesTotal:int,files:int,partial:bool,errors:list<string>}

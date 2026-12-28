@@ -27,6 +27,9 @@ final class BackupJob
      * @param callable():bool             $cancelled
      * @param (callable(list<string>):bool)|null $resolves whether every one of these host names can be looked up; replaced in tests
      */
+    /** The name an image is stored under. */
+    public const IMAGE_FILE = 'image.tar';
+
     public function __construct(
         private readonly Paths $paths,
         private readonly Destinations $destinations,
@@ -112,7 +115,7 @@ final class BackupJob
             if ($record['status'] !== 'failed') {
                 // The manifest lists what was really saved, so a restore never touches anything else.
                 $manifestItems[] = array_merge($item['manifest'], $extra, ['paths' => $record['paths'], 'excludes' => $item['excludes'],
-                    'partial' => !empty($record['partial']), 'snapshots' => $record['snapshots']]);
+                    'partial' => !empty($record['partial']), 'snapshots' => $record['snapshots'], 'imageSnapshots' => $record['imageSnapshots'] ?? []]);
             }
         }
 
@@ -135,7 +138,8 @@ final class BackupJob
                 $forDest = $manifest;
                 foreach ($forDest['items'] as &$mi) {
                     $mi['snapshot'] = $mi['snapshots'][$id] ?? '';
-                    unset($mi['snapshots']);
+                    $mi['imageSnapshot'] = $mi['imageSnapshots'][$id] ?? '';
+                    unset($mi['snapshots'], $mi['imageSnapshots']);
                 }
                 unset($mi);
                 $forDest['items'] = array_values(array_filter($forDest['items'], static fn (array $i): bool => $i['snapshot'] !== ''));
@@ -213,6 +217,8 @@ final class BackupJob
                 $template = $this->paths->templatesDir . '/my-' . $name . '.xml';
                 $todo[] = ['id' => $itemId, 'name' => $name, 'paths' => $item['paths'], 'excludes' => $item['excludes'],
                     'container' => $c === null ? null : $name, 'missing' => $c === null, 'mode' => $item['mode'], 'dockerDown' => $live === null,
+                    'saveImage' => $c !== null && ($c['image'] ?? '') !== ''
+                        && (($item['image'] ?? 'auto') === 'always' || (($item['image'] ?? 'auto') === 'auto' && !empty($c['localImage']))) ? $c['image'] : '',
                     'manifest' => [
                         'id' => $itemId, 'type' => 'container', 'name' => $name, 'paths' => $item['paths'],
                         'container' => [
@@ -221,6 +227,9 @@ final class BackupJob
                             'network' => $c['network'] ?? '',
                             'ip' => $c['ip'] ?? '',
                             'templateXml' => is_file($template) ? (string) file_get_contents($template) : '',
+                            'localImage' => !empty($c['localImage']),
+                            // Only a container without a template needs its settings saved to be created again.
+                            'spec' => is_file($template) ? null : ($c['spec'] ?? null),
                         ],
                     ]];
             }
@@ -380,6 +389,26 @@ final class BackupJob
                     $record['restartFailed'] = true;
                 }
             }
+        }
+
+        if (($item['saveImage'] ?? '') !== '' && $record['snapshots'] !== [] && !($this->cancelled)()) {
+            // After the container is running again: saving its image does not need it stopped.
+            $images = [];
+            foreach ($clients as $destId => $client) {
+                if (!isset($record['snapshots'][$destId]) || ($this->cancelled)()) {
+                    continue;
+                }
+                try {
+                    $this->state->log("Saving the image of {$item['name']}");
+                    $saved = $client->backupOutput($runId, 'image:' . $item['name'], self::IMAGE_FILE, $this->containers->saveImageCommand($item['saveImage']), fn (array $p) => $this->state->progress($p));
+                    $images[$destId] = $saved['snapshot'];
+                    $record['bytesAdded'] += $saved['bytesAdded'];
+                } catch (Throwable $e) {
+                    $notes[] = 'Its image could not be saved: ' . $e->getMessage();
+                    $this->state->log("{$item['name']}: its image could not be saved: {$e->getMessage()}");
+                }
+            }
+            $record['imageSnapshots'] = $images;
         }
 
         if ($record['snapshots'] === []) {

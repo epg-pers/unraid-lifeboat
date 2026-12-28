@@ -9,8 +9,12 @@ use RuntimeException;
 
 final class FakeContainers implements ContainerHost
 {
-    /** @var array<string,array{name:string,image:string,running:bool,mounts:list<array{source:string,destination:string}>,network:string,ip:string}> */
+    /** @var array<string,array{name:string,image:string,running:bool,mounts:list<array{source:string,destination:string}>,network:string,ip:string,localImage?:bool,imageSize?:int,spec?:array<string,mixed>}> */
     public array $list = [];
+    /** @var array<string,string> image name => file holding its content; the images this server has */
+    public array $images = [];
+    /** Where loaded images are written. */
+    public string $imageDir = '';
     /** @var list<string> */
     public array $calls = [];
     /** @var list<array{name:string,driver:string,subnet:string,gateway:string}> */
@@ -62,6 +66,31 @@ final class FakeContainers implements ContainerHost
     public function recreate(string $name): void
     {
         $this->calls[] = "recreate $name";
+        $this->add($name, [], false);
+    }
+
+    public function hasImage(string $image): bool
+    {
+        return isset($this->images[$image]);
+    }
+
+    public function saveImageCommand(string $image): array
+    {
+        return ['cat', '--', $this->images[$image] ?? '/nonexistent-image'];
+    }
+
+    public function loadImageCommand(): array
+    {
+        $this->calls[] = 'load image';
+        return ['tee', $this->imageDir . '/loaded.tar'];
+    }
+
+    public function create(string $name, array $spec): void
+    {
+        $this->calls[] = "create $name from {$spec['image']}";
+        if (!$this->hasImage((string) $spec['image']) && !is_file($this->imageDir . '/loaded.tar')) {
+            throw new RuntimeException("no such image: {$spec['image']}");
+        }
         $this->add($name, [], false);
     }
 

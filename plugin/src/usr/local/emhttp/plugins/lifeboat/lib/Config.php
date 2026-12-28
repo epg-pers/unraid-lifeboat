@@ -156,6 +156,8 @@ final class Config
             $clean['items'][$itemId] = [
                 'enabled' => !empty($item['enabled']),
                 'mode' => in_array($mode, ['stop', 'live'], true) ? $mode : 'stop',
+                // auto: saved when the image exists only on this server.
+                'image' => $type === 'container' && in_array($item['image'] ?? '', ['always', 'never'], true) ? $item['image'] : 'auto',
                 'paths' => array_values(array_unique($paths)),
                 'excludes' => array_values(array_unique($excludes)),
             ];

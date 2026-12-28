@@ -45,6 +45,7 @@ final class TestEnv
             Files::ensureDir($dir, 0755);
         }
         $this->containers = new FakeContainers();
+        $this->containers->imageDir = $this->root;
         $this->vms = new FakeVms();
         $this->notifier = new FakeNotifier();
         $this->runner = new FlakyRunner(new ProcessRunner(fn (): bool => is_file($this->paths->cancelFile())));

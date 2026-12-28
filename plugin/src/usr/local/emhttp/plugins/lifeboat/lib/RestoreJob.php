@@ -230,11 +230,37 @@ final class RestoreJob
                 Files::ensureDir($this->paths->templatesDir, 0755);
                 Files::writeAtomic($template, $xml, 0644);
             }
+            $image = (string) ($item['container']['image'] ?? '');
+            if ((string) ($item['imageSnapshot'] ?? '') !== '' && !$this->containers->hasImage($image)) {
+                // The saved image is the one the container ran, so it is preferred to downloading whatever is current.
+                $this->state->log("Loading the saved image of $name");
+                try {
+                    $restic->pipe((string) $item['imageSnapshot'], '/' . BackupJob::IMAGE_FILE, $this->containers->loadImageCommand());
+                    $notes[] = 'Its image was loaded from the backup.';
+                } catch (Throwable $e) {
+                    $notes[] = 'Its saved image could not be loaded: ' . $e->getMessage();
+                }
+            }
+            $shouldRun = !empty($item['container']['running']);
+            $spec = $item['container']['spec'] ?? null;
+            if (!is_file($template) && is_array($spec)) {
+                $this->state->log("Creating $name from its saved settings");
+                try {
+                    $this->containers->create($name, $spec);
+                } catch (Throwable $e) {
+                    $notes[] = 'The data is back, but the container could not be created from its saved settings: ' . $e->getMessage();
+                    return implode(' ', $notes);
+                }
+                if ($shouldRun) {
+                    $this->safeStart($name);
+                }
+                $notes[] = 'The container has no Unraid template, so it was created again from its saved settings.';
+                return implode(' ', $notes);
+            }
             if (!is_file($template)) {
                 $notes[] = 'The data is back, but there is no template to recreate the container from. Add it again from the Docker tab.';
                 return implode(' ', $notes);
             }
-            $shouldRun = !empty($item['container']['running']);
             if ($shouldRun && in_array($name, $manifest['autostart'], true)) {
                 $this->addAutostart($name);
             }

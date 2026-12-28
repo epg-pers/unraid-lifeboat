@@ -534,3 +534,34 @@ test('no banner when up to date or when the check fails', async () => {
   assert.doesNotMatch(app.text(), /offline/);
   app.close();
 });
+
+test('an image that exists only here is saved by default, and a public one can be ticked', async () => {
+  const boot = configured();
+  boot.items.push({ id: 'container:cam', type: 'container', name: 'cam', detail: 'cam:latest', available: true, running: true, recommended: true,
+    dataPaths: ['/mnt/user/appdata/cam'], otherPaths: [], localImage: true, imageSize: 78500000 });
+  boot.config.items['container:cam'] = { enabled: true, mode: 'stop', paths: ['/mnt/user/appdata/cam'], excludes: [], image: 'auto' };
+  boot.config.items['container:plex'] = { enabled: true, mode: 'stop', paths: ['/mnt/user/appdata/plex'], excludes: [], image: 'auto' };
+  let saved = null;
+  const app = await start({
+    bootstrap: () => boot,
+    stats: () => ({ bytes: 0, snapshots: 0, monthlyUsd: 0 }),
+    saveConfig: (p) => { saved = p.config; return { config: Object.assign({}, boot.config, { items: p.config.items }), nextBackup: null }; },
+  });
+  await app.click('Settings');
+  const boxes = () => Array.from(app.window.document.querySelectorAll('label')).filter((l) => /Save its image too/.test(l.textContent)).map((l) => l.querySelector('input'));
+  const summaries = () => Array.from(app.window.document.querySelectorAll('.lb-folders summary')).map((s) => s.textContent);
+  assert.equal(boxes().length, 2);
+  const cam = boxes().find((b) => /78\.5 MB/.test(b.closest('label').textContent));
+  const plex = boxes().find((b) => b !== cam);
+  assert.equal(cam.checked, true, 'an image found nowhere else is saved without asking');
+  assert.equal(plex.checked, false, 'an image that can be downloaded again is not');
+  assert.match(app.text(), /exists only on this server/);
+  assert.ok(summaries().includes('1 folder selected, and its image'));
+
+  plex.click();
+  await app.settle();
+  await app.click('Save changes');
+  assert.equal(saved.items['container:plex'].image, 'always');
+  assert.equal(saved.items['container:cam'].image, 'auto', 'left alone, it follows whether the image is local');
+  app.close();
+});
