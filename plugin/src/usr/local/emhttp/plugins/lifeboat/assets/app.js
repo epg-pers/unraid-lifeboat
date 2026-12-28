@@ -51,6 +51,20 @@
     return Math.floor(Date.now() / 1000);
   }
 
+  /** Like el(), for the parts of a drawing. */
+  function svg(tag, attrs) {
+    const node = document.createElementNS('http://www.w3.org/2000/svg', tag);
+    Object.keys(attrs || {}).forEach(function (key) {
+      if (key === 'text') node.textContent = attrs[key]; else node.setAttribute(key, attrs[key]);
+    });
+    for (let i = 2; i < arguments.length; i++) append(node, arguments[i]);
+    return node;
+  }
+
+  function day(unix) {
+    return new Date(unix * 1000).toLocaleDateString(undefined, { day: 'numeric', month: 'short', year: 'numeric' });
+  }
+
   function when(unix) {
     return new Date(unix * 1000).toLocaleString(undefined, { weekday: 'short', day: 'numeric', month: 'short', hour: '2-digit', minute: '2-digit' });
   }
@@ -702,7 +716,77 @@
 
     return el('div', {}, hero, el('div', { id: 'lb-job-slot' }, jobCard()),
       card('Where your backups are', [el('div', { class: 'lb-dests' }, destinations), checks]),
+      storageCard(),
       card('History', history));
+  }
+
+  // ---------- storage ----------
+
+  /** The stored total after each backup, as a line. Hovering reads off one day. */
+  function usageChart(series) {
+    const W = 720;
+    const H = 190;
+    const layout = U.chartLayout(series, W, H, { left: 62, right: 14, top: 12, bottom: 26 });
+    const pts = layout.points;
+    const base = layout.ticks[0].y;
+    const line = pts.map(function (p, i) { return (i ? 'L' : 'M') + p.x.toFixed(1) + ' ' + p.y.toFixed(1); }).join(' ');
+    const hair = svg('line', { class: 'lb-chart-hair', y1: 12, y2: base, visibility: 'hidden' });
+    const dot = svg('circle', { class: 'lb-chart-dot', r: 4.5, visibility: 'hidden' });
+    const tip = el('div', { class: 'lb-chart-tip', hidden: true });
+    const picture = svg('svg', { class: 'lb-chart', viewBox: '0 0 ' + W + ' ' + H, role: 'img',
+      'aria-label': 'Storage used after each backup, from ' + day(pts[0].t) + ' to ' + day(pts[pts.length - 1].t) + '. Now ' + U.formatBytes(pts[pts.length - 1].bytes) + '.' },
+      layout.ticks.map(function (tick) {
+        return [svg('line', { class: 'lb-chart-grid', x1: 62, x2: W - 14, y1: tick.y, y2: tick.y }),
+          svg('text', { class: 'lb-chart-label', x: 54, y: tick.y + 4, 'text-anchor': 'end', text: U.formatBytes(tick.value) })];
+      }),
+      svg('text', { class: 'lb-chart-label', x: 62, y: H - 6, text: day(pts[0].t) }),
+      pts.length > 1 ? svg('text', { class: 'lb-chart-label', x: W - 14, y: H - 6, 'text-anchor': 'end', text: day(pts[pts.length - 1].t) }) : null,
+      pts.length > 1 ? svg('path', { class: 'lb-chart-area', d: line + ' L' + pts[pts.length - 1].x.toFixed(1) + ' ' + base + ' L' + pts[0].x.toFixed(1) + ' ' + base + ' Z' }) : null,
+      pts.length > 1 ? svg('path', { class: 'lb-chart-line', d: line }) : svg('circle', { class: 'lb-chart-dot', cx: pts[0].x, cy: pts[0].y, r: 4.5 }),
+      hair, dot);
+    const show = function (event) {
+      const box = picture.getBoundingClientRect();
+      const x = (event.clientX - box.left) / (box.width || 1) * W;
+      const near = pts.reduce(function (best, p) { return Math.abs(p.x - x) < Math.abs(best.x - x) ? p : best; }, pts[0]);
+      hair.setAttribute('x1', near.x); hair.setAttribute('x2', near.x); hair.setAttribute('visibility', 'visible');
+      dot.setAttribute('cx', near.x); dot.setAttribute('cy', near.y); dot.setAttribute('visibility', 'visible');
+      tip.textContent = day(near.t) + ' · ' + U.formatBytes(near.bytes);
+      tip.hidden = false;
+      tip.style.left = Math.max(0, Math.min(100, near.x / W * 100)) + '%';
+    };
+    const hide = function () { hair.setAttribute('visibility', 'hidden'); dot.setAttribute('visibility', 'hidden'); tip.hidden = true; };
+    return el('div', { class: 'lb-chart-wrap', onmousemove: show, onmouseleave: hide }, picture, tip);
+  }
+
+  function storageCard() {
+    const series = U.usageSeries(S.boot.usage);
+    const usage = U.itemUsage(S.boot.history);
+    if (series.length === 0 && usage.rows.length === 0) return null;
+    const biggest = usage.rows.reduce(function (m, r) { return Math.max(m, r.size); }, 0);
+    const recent = series.slice(-14).reverse();
+    return card('Storage', [
+      series.length > 0 ? [
+        el('p', { class: 'lb-help', text: 'What your backups take up in storage, measured after each backup.'
+          + (series.length === 1 ? ' The line appears once there is more than one backup to compare.' : '') }),
+        usageChart(series),
+        el('details', { class: 'lb-folders' }, el('summary', { text: 'Show the figures' }),
+          el('table', { class: 'lb-table' }, el('thead', {}, el('tr', {}, el('th', { scope: 'col', text: 'After the backup on' }), el('th', { scope: 'col', class: 'lb-num', text: 'Stored' }))),
+            el('tbody', {}, recent.map(function (p) { return el('tr', {}, el('td', { text: day(p.t) }), el('td', { class: 'lb-num', text: U.formatBytes(p.bytes) })); }))))]
+        : el('p', { class: 'lb-help', text: 'A chart of storage over time starts with the next backup.' }),
+      usage.rows.length > 0 ? [
+        el('h3', { class: 'lb-sub-title', text: 'What takes the space' }),
+        el('table', { class: 'lb-table lb-usage' },
+          el('thead', {}, el('tr', {}, el('th', { scope: 'col', text: 'Item' }), el('th', { scope: 'col', 'aria-hidden': 'true' }),
+            el('th', { scope: 'col', class: 'lb-num', text: 'Size' }), el('th', { scope: 'col', class: 'lb-num', text: 'New data' }))),
+          el('tbody', {}, usage.rows.map(function (r) {
+            return el('tr', {}, el('th', { scope: 'row', text: r.name }),
+              el('td', { class: 'lb-usage-bar', 'aria-hidden': 'true' }, r.size > 0 ? el('span', { style: 'width:' + Math.max(1, r.size / biggest * 100).toFixed(1) + '%' }) : null),
+              el('td', { class: 'lb-num', text: r.size > 0 ? U.formatBytes(r.size) : '–' }),
+              el('td', { class: 'lb-num', text: U.formatBytes(r.added) }));
+          }))),
+        el('p', { class: 'lb-help', text: 'Size is what a restore of the item would bring back. New data is what it added to storage over the last '
+          + U.plural(usage.backups, 'backup') + '. Storage holds less than the sizes add up to, because unchanged data is kept once and compressed.' })] : null,
+    ]);
   }
 
   // ---------- restore ----------
@@ -937,8 +1021,29 @@
       card('Performance', el('div', { class: 'lb-grid' },
         field('Upload speed limit (KB per second)', input(c.limits, 'uploadKbps', { type: 'number', min: '0' }), '0 means no limit.'),
         field('Seconds to wait for a container to stop', input(c.limits, 'stopTimeout', { type: 'number', min: '5', max: '600' })))),
+      aboutCard(),
       el('div', { class: 'lb-actions lb-sticky' },
         el('button', { type: 'button', class: 'lb-btn lb-btn-secondary', onclick: function () { S.settings = null; render(); } }, 'Discard changes'), save));
+  }
+
+  function aboutCard() {
+    const u = S.boot.update || {};
+    let status = 'Updates have not been checked for yet.';
+    if (u.available) status = 'Version ' + u.latest + ' is available. Use the Update now button at the top of the page.';
+    else if (u.checked && u.ok) status = 'This is the latest version. Checked ' + U.formatAgo(u.checked, now()) + '.';
+    else if (u.checked) status = 'The last check for updates did not get an answer (' + U.formatAgo(u.checked, now()) + '). Is the server online?';
+    return card('About', [
+      el('p', {}, 'Lifeboat ', el('strong', { text: S.boot.version })),
+      el('p', { class: 'lb-help', role: 'status', text: status }),
+      el('div', { class: 'lb-row' },
+        button('Check for updates', async function () {
+          S.boot.update = (await api('checkUpdate', { force: true })).update;
+          const fresh = S.boot.update;
+          toast(fresh.available ? 'Version ' + fresh.latest + ' is available.' : (fresh.ok ? 'You have the latest version.' : 'Could not check for updates. Is the server online?'),
+            fresh.available || fresh.ok ? 'good' : 'error');
+          render();
+        }, 'secondary'),
+        el('a', { class: 'lb-link', href: 'https://github.com/epg-pers/unraid-lifeboat/releases', target: '_blank', rel: 'noopener noreferrer', text: 'What changed in each version' }))]);
   }
 
   // ---------- recovery kit ----------

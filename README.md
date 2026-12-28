@@ -6,7 +6,7 @@ The promise: the whole server is gone. You build a new one, install Lifeboat, en
 keys and your password, press **Restore everything selected**, and your containers, their data,
 your virtual machines, your chosen folders and your Unraid settings come back.
 
-![The dashboard: protected, where the backups are, and the history of runs](docs/images/dashboard.png)
+![The dashboard: protected, where the backups are, storage over time, and the history of runs](docs/images/dashboard.png)
 
 The pictures on this page are the real interface drawn with made-up sample data.
 
@@ -40,6 +40,8 @@ do a test restore before you rely on it. What has and has not been tested is lis
 - Checks backup integrity every week and test-restores one item every month.
 - Raises an Unraid notification when a backup fails, or when there has been no good backup for
   three days.
+- Charts how much storage the backups take over time, and lists what each item weighs and how
+  much new data it adds.
 
 **Restores**
 
@@ -53,7 +55,8 @@ do a test restore before you rely on it. What has and has not been tested is lis
 **Stays out of the way**
 
 - Everything is done in the web UI. There is no command line step in normal use.
-- A new version is offered in the web UI and installed with one button.
+- A new version is offered in the web UI and installed with one button. Settings show the
+  installed version and can check for a newer one on demand.
 
 ### Storage
 

@@ -16,6 +16,11 @@
   Pure logic goes in `assets/util.js` so it can be unit tested.
 - **Tests come with the change.** A bug fix starts with a test that fails.
 - **No new runtime dependencies** without a written reason: the plugin runs as root on a NAS.
+- **Documents change with the code.** Every change, however small, includes a look through
+  `README.md` and `docs/` for anything it makes untrue or leaves out: the feature list, the limits,
+  install steps, `DESIGN.md`, `RESTORE.md`, `TESTING.md`, `SECURITY.md`, `THIRD-PARTY.md`. If the
+  interface changed, redraw the pictures with `dev/screenshots/render.sh`. The update goes in the
+  same pull request, not a later one.
 - **Comments say why,** not what. No commented-out code.
 - **User-facing text** is plain English, says what happened and what to do next, and never blames.
 
@@ -29,6 +34,7 @@
 - [ ] Is there a test that would fail if the change were reverted?
 - [ ] Are error messages something a person can act on?
 - [ ] Is anything claimed in the docs that the code does not do?
+- [ ] Does the README or any document need updating because of this change, and was it done here?
 
 ## Releasing
 

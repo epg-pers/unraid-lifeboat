@@ -140,5 +140,62 @@
     return id;
   }
 
-  return { formatBytes, formatAgo, formatDuration, plural, health, defaultItems, mergeItems, folderItem, passwordProblem, generatePassword, slug };
+  /**
+   * The storage recorded after each backup, as one total per point (oldest first).
+   * A destination that was not measured at a point counts as it last was.
+   */
+  function usageSeries(points) {
+    const last = {};
+    return (points || []).map(function (point) {
+      Object.keys(point.bytes || {}).forEach(function (id) { last[id] = Number(point.bytes[id]) || 0; });
+      return { t: point.t, bytes: Object.keys(last).reduce(function (sum, id) { return sum + last[id]; }, 0) };
+    });
+  }
+
+  /**
+   * Where the points of a line chart go. The scale starts at zero and ends on a round figure.
+   */
+  function chartLayout(series, width, height, pad) {
+    const peak = series.reduce(function (m, p) { return Math.max(m, p.bytes); }, 0);
+    // 1, 2 or 5 times a power of ten: the first that the largest value fits under.
+    let top = 1;
+    if (peak > 0) {
+      const power = Math.pow(10, Math.floor(Math.log10(peak)));
+      top = [1, 2, 5, 10].map(function (m) { return m * power; }).filter(function (v) { return v >= peak; })[0];
+    }
+    const first = series.length ? series[0].t : 0;
+    const span = series.length > 1 ? series[series.length - 1].t - first : 0;
+    const innerW = width - pad.left - pad.right;
+    const innerH = height - pad.top - pad.bottom;
+    return {
+      top: top,
+      points: series.map(function (p) {
+        return { t: p.t, bytes: p.bytes,
+          x: pad.left + (span > 0 ? (p.t - first) / span * innerW : innerW / 2),
+          y: pad.top + innerH - p.bytes / top * innerH };
+      }),
+      ticks: [0, top / 2, top].map(function (v) { return { value: v, y: pad.top + innerH - v / top * innerH }; }),
+    };
+  }
+
+  /**
+   * What each item weighs, from the runs already in the history: its size at the newest backup
+   * that saved it, and the new data it has added across the backups listed.
+   */
+  function itemUsage(history) {
+    const backups = (history || []).filter(function (run) { return run.type === 'backup' && (run.status === 'success' || run.status === 'warning'); });
+    if (backups.length === 0) return { rows: [], backups: 0 };
+    const rows = {};
+    (backups[0].items || []).forEach(function (item) {
+      if (item.status !== 'failed') rows[item.id] = { id: item.id, name: item.name, size: Number(item.bytesTotal) || 0, added: 0 };
+    });
+    backups.forEach(function (run) {
+      (run.items || []).forEach(function (item) { if (rows[item.id]) rows[item.id].added += Number(item.bytesAdded) || 0; });
+    });
+    return { backups: backups.length,
+      rows: Object.keys(rows).map(function (id) { return rows[id]; }).sort(function (a, b) { return b.size - a.size || a.name.localeCompare(b.name); }) };
+  }
+
+  return { formatBytes, formatAgo, formatDuration, plural, health, defaultItems, mergeItems, folderItem, passwordProblem, generatePassword, slug,
+    usageSeries, chartLayout, itemUsage };
 });

@@ -42,9 +42,22 @@ inventory.forEach((i) => {
 });
 chosen['folder:documents'] = { enabled: true, mode: 'live', name: 'documents', paths: ['/mnt/user/documents'], excludes: [] };
 
+// id, name, size, new data per run
+const weights = [
+  ['vm:Home Assistant', 'Home Assistant', 44600000000, 310000000], ['container:nextcloud', 'nextcloud', 18200000000, 96000000],
+  ['folder:documents', 'documents', 6400000000, 4100000], ['container:jellyfin', 'jellyfin', 3900000000, 21000000],
+  ['container:vaultwarden', 'vaultwarden', 212000000, 900000], ['flash', 'Unraid settings', 96000000, 240000],
+  ['container:printer-cam', 'printer-cam', 81000000, 30000], ['container:adguard', 'adguard', 64000000, 2600000], ['vms', 'Virtual machine definitions', 1400000, 2000],
+];
+// Six weeks of nightly backups: steady growth, one jump when a machine was added, one dip when old backups were removed.
+const usage = Array.from({ length: 42 }, (_, i) => {
+  const grown = 21.5e9 + i * 0.22e9 + (i >= 17 ? 33e9 : 0) - (i >= 30 ? 2.6e9 : 0) + Math.sin(i * 1.7) * 0.15e9;
+  return { t: NOW - 23400 - (41 - i) * DAY, bytes: { 'cloudflare-r2': Math.round(i === 41 ? 61.3e9 : grown) } };
+});
+
 const run = (daysAgo, status, message, extra) => Object.assign({
   id: 'r' + daysAgo, type: 'backup', trigger: 'schedule', status, message, started: NOW - daysAgo * DAY - 23400, finished: NOW - daysAgo * DAY - 23400 + 412,
-  bytesAdded: 184000000 + daysAgo * 9100000, items: inventory.slice(0, 8).map((i) => ({ id: i.id, name: i.name, status: 'success', message: '' })), destinations: {},
+  bytesAdded: 184000000 + daysAgo * 9100000, items: weights.map((w, n) => ({ id: w[0], name: w[1], status: 'success', message: '', bytesTotal: w[2], bytesAdded: Math.round(w[3] * (1 + ((daysAgo + n) % 3) / 4)) })), destinations: {},
 }, extra);
 
 function boot(overrides) {
@@ -59,7 +72,7 @@ function boot(overrides) {
       retention: { daily: 7, weekly: 4, monthly: 6 }, limits: { uploadKbps: 0, stopTimeout: 60 },
       notify: { onSuccess: false, onFailure: true, staleDays: 3 }, verify: { checkWeekly: true, testRestoreMonthly: true },
     },
-    items: inventory, job: null, nextBackup: NOW + 63000, lastGoodBackup: NOW - 23400,
+    usage, items: inventory, job: null, nextBackup: NOW + 63000, lastGoodBackup: NOW - 23400,
     history: [
       run(0, 'success', 'Backup finished: 9 items saved.'),
       run(1, 'success', 'Backup finished: 9 items saved.'),
@@ -74,7 +87,7 @@ function boot(overrides) {
       plugins: { label: 'Plugins', default: true, help: 'Installed plugins and their settings.' },
       system: { label: 'Network and system settings', default: false, help: 'Leave off when the new server has different hardware.' },
     },
-    update: { current: '2027.01.10', latest: '2027.01.10', available: false, checked: NOW },
+    update: { current: '2027.01.10', latest: '2027.01.10', available: false, checked: NOW - 5400, ok: true },
   }, overrides);
 }
 
@@ -89,7 +102,7 @@ const restoreItems = [
 
 const answers = {
   stats: { bytes: 61300000000, snapshots: 142, monthlyUsd: 0.77 },
-  checkUpdate: { update: { current: '2027.01.10', latest: '2027.01.10', available: false, checked: NOW } },
+  checkUpdate: { update: { current: '2027.01.10', latest: '2027.01.10', available: false, checked: NOW - 5400, ok: true } },
   runs: { runs: [0, 1, 2, 3, 5, 6, 13].map((d) => ({ snapshot: 'abcdef12' + d, time: NOW - d * DAY - 23400 })) },
   run: { created: '', hostname: 'tower', unraidVersion: '7.2.2', items: restoreItems },
   job: { job: null },
@@ -101,8 +114,8 @@ const scenes = {
   welcome: { height: 520, boot: boot({ config: Object.assign({}, boot().config, { setupComplete: false, hasPassword: false, destinations: [], items: {} }), history: [], lastGoodBackup: null, nextBackup: null }) },
   wizard: { height: 760, boot: boot({ config: Object.assign({}, boot().config, { setupComplete: false, hasPassword: false, destinations: [], items: {} }), history: [], lastGoodBackup: null, nextBackup: null }),
     steps: [['click', 'Get started']] },
-  dashboard: { height: 900, boot: boot({ update: { current: '2027.01.10', latest: '2027.01.12', available: true, checked: NOW } }),
-    answers: { checkUpdate: { update: { current: '2027.01.10', latest: '2027.01.12', available: true, checked: NOW } } } },
+  dashboard: { height: 900, boot: boot({ update: { current: '2027.01.10', latest: '2027.01.12', available: true, checked: NOW, ok: true } }),
+    answers: { checkUpdate: { update: { current: '2027.01.10', latest: '2027.01.12', available: true, checked: NOW, ok: true } } } },
   running: { height: 640, boot: boot({ job: { type: 'backup', status: 'running', step: 'Backing up Home Assistant', percent: 37, started: NOW - 754, itemIndex: 8, itemCount: 9,
     bytesDone: 16500000000, bytesTotal: 44600000000, log: ['Stopping jellyfin', 'Starting jellyfin', 'Saving the image of printer-cam', 'Home Assistant: taking a snapshot so the machine keeps running'] } }),
     answers: { job: null }, steps: [['click', 'Show details']] },
@@ -123,7 +136,8 @@ Object.keys(scenes).forEach((name) => {
   const page = `<!doctype html><html><head><meta charset="utf-8"><title>${name}</title>
 <style>
   /* A plain dark page standing in for the Unraid web UI around the plugin. */
-  html { background: #1c1b1b; }
+  html { background: #1c1b1b; scrollbar-width: none; }
+  html::-webkit-scrollbar { display: none; }
   body { margin: 0; padding: 26px 34px; background: #1c1b1b; color: #f2f2f2; font-family: system-ui, -apple-system, "Segoe UI", Roboto, sans-serif; }
   .frame-title { font-size: 13px; letter-spacing: .08em; text-transform: uppercase; opacity: .55; margin: 0 0 18px; padding-bottom: 10px; border-bottom: 1px solid rgba(128,128,128,.28); }
 ${css}

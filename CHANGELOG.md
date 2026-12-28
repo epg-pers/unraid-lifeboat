@@ -4,6 +4,19 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/). Ver
 
 ## [Unreleased]
 
+## [2026.12.28f]
+
+### Added
+
+- A storage card on the dashboard: a chart of what the backups take up over time, and a list of
+  what each item weighs and how much new data it has added. The chart starts from the first
+  backup made with this version.
+- An About section in the settings with the installed version and a button to check for updates.
+
+### Fixed
+
+- Boxes side by side in the settings (schedule, performance) no longer sit at different heights.
+
 ## [2026.12.28e]
 
 ### Changed

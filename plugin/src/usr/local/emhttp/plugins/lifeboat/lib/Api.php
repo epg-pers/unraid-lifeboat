@@ -67,6 +67,7 @@ final class Api
             'dockerError' => $inventory['dockerError'],
             'job' => JobState::read($this->app->paths),
             'history' => array_slice($this->app->history->all(), 0, 30),
+            'usage' => $this->app->usage->all(),
             'nextBackup' => Schedule::next($config, time()),
             'lastGoodBackup' => $this->app->history->lastSuccessfulBackup()['finished'] ?? null,
             'maintenance' => Files::readJson($this->app->paths->maintenanceFile()) ?? new \stdClass(),

@@ -131,12 +131,30 @@ container. Not kept and not reported: health checks, log settings, a fixed MAC a
 contents of named volumes. A container that shares another's network is only created if that
 other container already exists when its turn comes.
 
+## Storage figures
+
+Nothing on the dashboard asks the storage provider for anything when the page is opened, apart
+from the destination's total size, which is cached for an hour.
+
+- **Storage over time.** After each backup that saved something, while the backup engine's index
+  is already on the server, Lifeboat asks it for the destination's total and appends one point to
+  `usage.json` on the flash drive: a time and a number per destination. One point a day is kept,
+  400 at most, so the file stays at a few kilobytes. A failure to measure is logged and ignored.
+- **What takes the space.** Worked out in the browser from the run history that is already kept:
+  an item's size is what the backup engine read at the newest good backup, and its new data is
+  what it added to storage over the backups listed. Because unchanged data is stored once and
+  compressed, the sizes add up to more than the storage used; the page says so.
+
+There is no per-item share of the stored total, because deduplicated data does not belong to one
+item.
+
 ## Updates
 
 The web UI asks Unraid's plugin manager (`plugin check lifeboat.plg`) whether a newer version is
 published, at most every six hours and never while the page waits. When there is one, a banner
 offers it; the button runs `plugin update lifeboat.plg` detached, and the page reloads when the
-server answers with the new version. It is refused while a backup or restore holds the job lock; the plugin's installer checks the lock
+server answers with the new version. The settings page shows the installed version and has a button that checks at once, and says
+when the last check got no answer. It is refused while a backup or restore holds the job lock; the plugin's installer checks the lock
 again. A job that starts in the seconds between that check and the files being replaced is not
 guarded against.
 

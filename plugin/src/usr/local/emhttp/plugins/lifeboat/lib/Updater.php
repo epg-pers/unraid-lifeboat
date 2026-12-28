@@ -26,20 +26,21 @@ final class Updater
     /**
      * What was learned at the last check, without going online.
      *
-     * @return array{current:string,latest:string,available:bool,checked:int}
+     * @return array{current:string,latest:string,available:bool,checked:int,ok:bool}
      */
     public function known(): array
     {
         $current = $this->paths->version();
         $cached = Files::readJson($this->cacheFile()) ?? [];
         $latest = (string) ($cached['latest'] ?? '');
-        return ['current' => $current, 'latest' => $latest, 'available' => self::newer($latest, $current), 'checked' => (int) ($cached['checked'] ?? 0)];
+        return ['current' => $current, 'latest' => $latest, 'available' => self::newer($latest, $current), 'checked' => (int) ($cached['checked'] ?? 0),
+            'ok' => !empty($cached['ok'])];
     }
 
     /**
      * Asks the plugin manager to fetch the published version, at most every few hours unless forced.
      *
-     * @return array{current:string,latest:string,available:bool,checked:int}
+     * @return array{current:string,latest:string,available:bool,checked:int,ok:bool}
      */
     public function check(bool $force, int $now): array
     {
@@ -49,15 +50,17 @@ final class Updater
         }
         // What is already known stays known when the server is offline for a moment.
         $latest = $known['latest'];
+        $ok = false;
         if ($this->runner->run([self::BIN, 'check', self::PLUGIN], [], null, null, 60)->ok()) {
             $version = $this->runner->run([self::BIN, 'version', $this->downloadDir . '/' . self::PLUGIN], [], null, null, 30);
             if ($version->ok() && preg_match('/^[0-9A-Za-z.]{1,32}\z/', trim($version->stdout)) === 1) {
                 $latest = trim($version->stdout);
+                $ok = true;
             }
         }
         // A failed check is remembered too, so a server that is offline is not asked on every visit.
         Files::ensureDir($this->paths->stateDir);
-        Files::writeJson($this->cacheFile(), ['latest' => $latest, 'checked' => $now]);
+        Files::writeJson($this->cacheFile(), ['latest' => $latest, 'checked' => $now, 'ok' => $ok]);
         return $this->known();
     }
 

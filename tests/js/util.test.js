@@ -126,3 +126,45 @@ test('a container this server uses for DNS defaults to staying up', () => {
   const items = U.defaultItems([{ id: 'container:adguard', type: 'container', available: true, recommended: true, keepRunning: true, dataPaths: ['/mnt/user/appdata/adguard'] }]);
   assert.equal(items['container:adguard'].mode, 'live');
 });
+
+test('usageSeries: totals every destination, carrying one forward when it was not measured', () => {
+  assert.deepEqual(U.usageSeries([
+    { t: 1, bytes: { a: 100, b: 50 } },
+    { t: 2, bytes: { a: 120 } },
+    { t: 3, bytes: { b: 80 } },
+  ]), [{ t: 1, bytes: 150 }, { t: 2, bytes: 170 }, { t: 3, bytes: 200 }]);
+  assert.deepEqual(U.usageSeries(undefined), []);
+});
+
+test('chartLayout: starts at zero, ends on a round figure, and survives one point or none', () => {
+  const pad = { left: 10, right: 10, top: 0, bottom: 0 };
+  const layout = U.chartLayout([{ t: 0, bytes: 0 }, { t: 50, bytes: 61 }, { t: 100, bytes: 30 }], 120, 100, pad);
+  assert.equal(layout.top, 100);
+  assert.deepEqual(layout.points.map((p) => [p.x, p.y]), [[10, 100], [60, 39], [110, 70]]);
+  assert.deepEqual(layout.ticks.map((t) => [t.value, t.y]), [[0, 100], [50, 50], [100, 0]]);
+  assert.equal(U.chartLayout([{ t: 1, bytes: 1900 }], 120, 100, pad).top, 2000);
+  assert.equal(U.chartLayout([{ t: 1, bytes: 2000 }], 120, 100, pad).top, 2000);
+  assert.equal(U.chartLayout([{ t: 1, bytes: 4.2e10 }], 120, 100, pad).top, 5e10);
+
+  const one = U.chartLayout([{ t: 7, bytes: 5 }], 120, 100, pad);
+  assert.equal(one.points[0].x, 60, 'a single point sits in the middle');
+  const none = U.chartLayout([], 120, 100, pad);
+  assert.deepEqual(none.points, []);
+  assert.equal(none.top, 1, 'an empty or all-zero chart still has a scale');
+  assert.ok(U.chartLayout([{ t: 1, bytes: 0 }, { t: 2, bytes: 0 }], 120, 100, pad).points.every((p) => Number.isFinite(p.y)));
+});
+
+test('itemUsage: size from the newest good backup, new data summed over the backups listed', () => {
+  const run = (status, items, type) => ({ type: type || 'backup', status, items });
+  const usage = U.itemUsage([
+    run('failed', [{ id: 'a', name: 'a', status: 'failed', bytesTotal: 1, bytesAdded: 1 }]),
+    run('success', [{ id: 'a', name: 'alpha', status: 'success', bytesTotal: 500, bytesAdded: 10 }, { id: 'b', name: 'beta', status: 'warning', bytesTotal: 900, bytesAdded: 5 },
+      { id: 'c', name: 'gone wrong', status: 'failed', bytesTotal: 0, bytesAdded: 0 }]),
+    run('success', [], 'restore'),
+    run('warning', [{ id: 'a', name: 'alpha', status: 'success', bytesTotal: 400, bytesAdded: 30 }, { id: 'old', name: 'removed since', status: 'success', bytesTotal: 9999, bytesAdded: 9999 }]),
+  ]);
+  assert.equal(usage.backups, 2);
+  assert.deepEqual(usage.rows, [{ id: 'b', name: 'beta', size: 900, added: 5 }, { id: 'a', name: 'alpha', size: 500, added: 40 }]);
+  assert.deepEqual(U.itemUsage([]), { rows: [], backups: 0 });
+  assert.deepEqual(U.itemUsage(undefined), { rows: [], backups: 0 });
+});
