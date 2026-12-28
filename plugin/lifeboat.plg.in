@@ -1,0 +1,79 @@
+<?xml version='1.0' standalone='yes'?>
+<!DOCTYPE PLUGIN [
+<!ENTITY name "lifeboat">
+<!ENTITY author "epg-pers">
+<!ENTITY version "@VERSION@">
+<!ENTITY packageSha "@PACKAGE_SHA256@">
+<!ENTITY repo "https://github.com/epg-pers/unraid-lifeboat">
+<!ENTITY flash "/boot/config/plugins/&name;">
+<!ENTITY package "&name;-&version;-noarch-1.txz">
+<!ENTITY resticVersion "0.20.0">
+<!ENTITY resticSha "0ccd9fa7885074a24603b051e01bf9bd8b5e45d6a1791e9d9887e9e9372107f7">
+]>
+<PLUGIN name="&name;" author="&author;" version="&version;" min="7.0.0" icon="life-ring"
+        pluginURL="&repo;/releases/latest/download/&name;.plg" support="&repo;/issues">
+
+<CHANGES>
+### &version;
+- First release: cloud backup of containers, Unraid settings and virtual machine definitions, with restore from the web UI.
+</CHANGES>
+
+<!-- Never replace the plugin underneath a running backup or restore. -->
+<FILE Run="/bin/bash">
+<INLINE>
+if [ -e /var/lib/lifeboat/job.lock ] &amp;&amp; ! flock -n /var/lib/lifeboat/job.lock true; then
+  echo "A Lifeboat backup or restore is running. Wait for it to finish, then install again."
+  exit 1
+fi
+</INLINE>
+</FILE>
+
+<!-- The backup engine (restic), verified against its published checksum. -->
+<FILE Name="&flash;/restic_&resticVersion;_linux_amd64.bz2">
+<URL>https://github.com/restic/restic/releases/download/v&resticVersion;/restic_&resticVersion;_linux_amd64.bz2</URL>
+<SHA256>&resticSha;</SHA256>
+</FILE>
+
+<!-- The plugin itself. A copy already on the flash drive is used as long as its checksum matches. -->
+<FILE Name="&flash;/&package;" Run="upgradepkg --install-new --reinstall">
+<URL>&repo;/releases/download/&version;/&package;</URL>
+<SHA256>&packageSha;</SHA256>
+</FILE>
+
+<FILE Run="/bin/bash">
+<INLINE>
+set -e
+bunzip2 -c &flash;/restic_&resticVersion;_linux_amd64.bz2 > /usr/local/sbin/lifeboat-restic.new
+chmod 755 /usr/local/sbin/lifeboat-restic.new
+mv -f /usr/local/sbin/lifeboat-restic.new /usr/local/sbin/lifeboat-restic
+mkdir -p /var/lib/lifeboat /var/log/lifeboat
+chmod 700 /var/lib/lifeboat
+# Remove packages and engine downloads left by older versions.
+find &flash; -maxdepth 1 -name '&name;-*.txz' ! -name '&package;' -delete
+find &flash; -maxdepth 1 -name 'restic_*.bz2' ! -name 'restic_&resticVersion;_linux_amd64.bz2' -delete
+/usr/local/sbin/update_cron
+echo ""
+echo "Lifeboat &version; is installed. Open Settings, then Lifeboat."
+echo ""
+</INLINE>
+</FILE>
+
+<FILE Run="/bin/bash" Method="remove">
+<INLINE>
+if [ -e /var/lib/lifeboat/job.lock ] &amp;&amp; ! flock -n /var/lib/lifeboat/job.lock true; then
+  echo "A Lifeboat backup or restore is running. Wait for it to finish, then remove the plugin."
+  exit 1
+fi
+removepkg &name;-&version;-noarch-1 2>/dev/null
+rm -rf /usr/local/emhttp/plugins/&name; /usr/local/sbin/lifeboat-restic /var/lib/lifeboat /var/log/lifeboat /tmp/lifeboat
+rm -f &flash;/*.txz &flash;/restic_*.bz2 &flash;/lifeboat.cron
+/usr/local/sbin/update_cron
+echo ""
+echo "Lifeboat was removed. Its settings were kept in &flash; so that"
+echo "reinstalling picks up where it left off. Your backups are untouched."
+echo "That folder holds your storage keys and encryption password. Delete it"
+echo "as well if you are not coming back."
+echo ""
+</INLINE>
+</FILE>
+</PLUGIN>

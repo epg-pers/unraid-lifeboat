@@ -1,0 +1,7 @@
+parameters:
+  level: 6
+  paths:
+    - plugin/src/usr/local/emhttp/plugins/lifeboat/lib
+    - plugin/src/usr/local/emhttp/plugins/lifeboat/api.php
+    - tests
+  treatPhpDocTypesAsCertain: false

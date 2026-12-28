@@ -1,0 +1,8 @@
+#!/usr/bin/php -q
+<?php
+
+declare(strict_types=1);
+
+require dirname(__DIR__) . '/lib/autoload.php';
+
+exit((new Lifeboat\Worker(new Lifeboat\App(cancellable: true)))->main(array_slice($argv, 1)));

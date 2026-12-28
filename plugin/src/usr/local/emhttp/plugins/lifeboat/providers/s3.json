@@ -1,0 +1,50 @@
+{
+  "id": "s3",
+  "name": "Other S3-compatible",
+  "order": 40,
+  "engine": "s3",
+  "help": "Works with Wasabi, MinIO, Storj and most other S3-compatible services.",
+  "fields": [
+    {
+      "key": "endpoint",
+      "label": "Endpoint URL",
+      "type": "text",
+      "required": true,
+      "placeholder": "https://s3.example.com"
+    },
+    {
+      "key": "region",
+      "label": "Region",
+      "type": "text",
+      "required": false
+    },
+    {
+      "key": "bucket",
+      "label": "Bucket name",
+      "type": "text",
+      "required": true
+    },
+    {
+      "key": "access_key_id",
+      "label": "Access key ID",
+      "type": "text",
+      "required": true
+    },
+    {
+      "key": "secret_access_key",
+      "label": "Secret access key",
+      "type": "secret",
+      "required": true
+    },
+    {
+      "key": "prefix",
+      "label": "Folder inside the bucket",
+      "type": "text",
+      "required": false,
+      "default": "lifeboat",
+      "help": "Use a different folder for each server sharing this bucket."
+    }
+  ],
+  "endpoint": "{endpoint}",
+  "region": "{region}"
+}

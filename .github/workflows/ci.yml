@@ -1,0 +1,79 @@
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  php:
+    name: PHP checks and tests
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: shivammathur/setup-php@v2
+        with:
+          php-version: '8.3'
+          coverage: none
+          tools: composer:v2
+      - name: Install the restic version the plugin ships, checked against the plugin's own checksum
+        run: |
+          version="$(sed -n 's/.*ENTITY resticVersion "\(.*\)".*/\1/p' plugin/lifeboat.plg.in)"
+          sha="$(sed -n 's/.*ENTITY resticSha "\(.*\)".*/\1/p' plugin/lifeboat.plg.in)"
+          curl -sSL -o restic.bz2 "https://github.com/restic/restic/releases/download/v${version}/restic_${version}_linux_amd64.bz2"
+          echo "${sha}  restic.bz2" | sha256sum -c -
+          bunzip2 restic.bz2 && chmod +x restic && sudo mv restic /usr/local/bin/restic
+          restic version
+      - run: composer install --no-interaction --no-progress
+      - name: Syntax
+        run: find plugin tests -name '*.php' -o -name '*.page' -o -name 'lifeboat-worker' | xargs -n1 php -l
+      - name: Coding standard
+        run: composer cs
+      - name: Static analysis
+        run: composer stan
+      - name: Tests
+        # A skipped test here means the backup engine is missing, which must not pass quietly.
+        run: composer test -- --fail-on-skipped
+
+  frontend:
+    name: Front-end checks
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - run: npm ci
+      - run: npm run lint
+      - run: npm test
+
+  package:
+    name: Build package
+    runs-on: ubuntu-latest
+    needs: [php, frontend]
+    steps:
+      - uses: actions/checkout@v4
+      - name: Shell checks
+        run: shellcheck plugin/build.sh dev/*.sh
+      - name: Build
+        run: bash plugin/build.sh dist
+      - name: Check the installer
+        run: |
+          sudo apt-get install -y --no-install-recommends libxml2-utils >/dev/null
+          xmllint --noout dist/lifeboat.plg
+          # The checksum in the installer must be the checksum of the package beside it.
+          grep -q "$(sha256sum dist/*.txz | cut -d' ' -f1)" dist/lifeboat.plg
+          # Unpacking over / must never change a system folder's permissions.
+          test -z "$(tar -tvJf dist/*.txz | awk '$1 ~ /^d/ && $1 != "drwxr-xr-x"')"
+      - uses: actions/upload-artifact@v4
+        with:
+          name: lifeboat-package
+          path: dist/
+          retention-days: 14

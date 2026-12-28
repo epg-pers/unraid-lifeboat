@@ -1,0 +1,805 @@
+/* Lifeboat web UI. Plain JavaScript, no build step. All text is inserted with textContent. */
+(function () {
+  'use strict';
+
+  const U = LifeboatUtil;
+  const root = document.getElementById('lifeboat-app');
+  if (!root) return;
+
+  const CSRF = root.dataset.csrf || '';
+  const API = root.dataset.api || '/plugins/lifeboat/api.php';
+  const WEEKDAYS = ['Sunday', 'Monday', 'Tuesday', 'Wednesday', 'Thursday', 'Friday', 'Saturday'];
+  const S = { boot: null, tab: 'dashboard', mode: 'main', wizard: null, restore: null, settings: null, stats: {}, statsPending: {}, statsRound: 0, screen: '', kit: null, showLog: false, polling: null, loadError: '' };
+
+  // ---------- plumbing ----------
+
+  async function api(action, payload) {
+    const body = new URLSearchParams({ csrf_token: CSRF, action: action, payload: JSON.stringify(payload || {}) });
+    let json;
+    try {
+      const res = await fetch(API, { method: 'POST', body: body, credentials: 'same-origin' });
+      json = await res.json();
+    } catch (e) {
+      throw new Error('The server did not answer properly. Reload the page and try again.', { cause: e });
+    }
+    if (!json.ok) throw new Error(json.error || 'Something went wrong.');
+    return json.data;
+  }
+
+  function el(tag, props) {
+    const node = document.createElement(tag);
+    Object.keys(props || {}).forEach(function (key) {
+      const value = props[key];
+      if (key === 'class') node.className = value;
+      else if (key === 'text') node.textContent = value;
+      else if (key.slice(0, 2) === 'on') node.addEventListener(key.slice(2), value);
+      else if (key === 'value') node.value = value;
+      else if (key === 'checked' || key === 'disabled' || key === 'selected') node[key] = !!value;
+      else if (value !== false && value !== null && value !== undefined) node.setAttribute(key, value === true ? '' : value);
+    });
+    for (let i = 2; i < arguments.length; i++) append(node, arguments[i]);
+    return node;
+  }
+
+  function append(node, child) {
+    if (child === null || child === undefined || child === false) return;
+    if (Array.isArray(child)) child.forEach(function (c) { append(node, c); });
+    else node.appendChild(child.nodeType ? child : document.createTextNode(String(child)));
+  }
+
+  function now() {
+    return Math.floor(Date.now() / 1000);
+  }
+
+  function when(unix) {
+    return new Date(unix * 1000).toLocaleString(undefined, { weekday: 'short', day: 'numeric', month: 'short', hour: '2-digit', minute: '2-digit' });
+  }
+
+  function toast(message, kind) {
+    let host = document.getElementById('lb-toasts');
+    if (!host) {
+      host = el('div', { id: 'lb-toasts', class: 'lb-toasts', role: 'status', 'aria-live': 'polite' });
+      document.body.appendChild(host);
+    }
+    const node = el('div', { class: 'lb-toast lb-toast-' + (kind || 'info'), text: message });
+    host.appendChild(node);
+    setTimeout(function () { node.remove(); }, kind === 'error' ? 9000 : 4500);
+  }
+
+  function button(label, onClick, kind, extra) {
+    const props = Object.assign({ type: 'button', class: 'lb-btn lb-btn-' + (kind || 'secondary') }, extra || {});
+    const node = el('button', props, label);
+    node.addEventListener('click', async function () {
+      if (node.disabled) return;
+      node.disabled = true;
+      node.classList.add('lb-busy');
+      try {
+        await onClick(node);
+      } catch (e) {
+        toast(e.message, 'error');
+      } finally {
+        node.disabled = false;
+        node.classList.remove('lb-busy');
+      }
+    });
+    return node;
+  }
+
+  function confirmDialog(title, body, confirmLabel, danger) {
+    return new Promise(function (resolve) {
+      const opener = document.activeElement;
+      const close = function (answer) {
+        overlay.remove();
+        if (opener && document.contains(opener)) opener.focus();
+        resolve(answer);
+      };
+      const overlay = el('div', { class: 'lb-overlay', role: 'dialog', 'aria-modal': 'true', 'aria-label': title },
+        el('div', { class: 'lb-dialog' },
+          el('h3', { text: title }),
+          el('div', { class: 'lb-dialog-body' }, body),
+          el('div', { class: 'lb-actions' },
+            el('button', { type: 'button', class: 'lb-btn lb-btn-secondary', onclick: function () { close(false); } }, 'Cancel'),
+            el('button', { type: 'button', class: 'lb-btn ' + (danger ? 'lb-btn-danger' : 'lb-btn-primary'), onclick: function () { close(true); } }, confirmLabel))));
+      overlay.addEventListener('keydown', function (e) {
+        if (e.key === 'Escape') close(false);
+        if (e.key !== 'Tab') return;
+        // Keep the keyboard inside the dialog while it is open.
+        const stops = overlay.querySelectorAll('button');
+        const first = stops[0];
+        const last = stops[stops.length - 1];
+        if (e.shiftKey && document.activeElement === first) { e.preventDefault(); last.focus(); }
+        else if (!e.shiftKey && document.activeElement === last) { e.preventDefault(); first.focus(); }
+      });
+      document.body.appendChild(overlay);
+      overlay.querySelector('.lb-btn-secondary').focus();
+    });
+  }
+
+  function field(label, control, help) {
+    return el('label', { class: 'lb-field' }, el('span', { class: 'lb-label', text: label }), control, help ? el('span', { class: 'lb-help', text: help }) : null);
+  }
+
+  function input(obj, key, props) {
+    return el('input', Object.assign({ class: 'lb-input', type: 'text', value: obj[key] === undefined ? '' : obj[key],
+      oninput: function (e) { obj[key] = e.target.type === 'number' ? Number(e.target.value) : e.target.value; } }, props || {}));
+  }
+
+  function check(obj, key, label, help, onChange) {
+    return el('label', { class: 'lb-check' },
+      el('input', { type: 'checkbox', checked: !!obj[key], onchange: function (e) { obj[key] = e.target.checked; if (onChange) onChange(); } }),
+      el('span', {}, el('span', { text: label }), help ? el('span', { class: 'lb-help', text: help }) : null));
+  }
+
+  function select(obj, key, options, onChange) {
+    return el('select', { class: 'lb-input', onchange: function (e) { obj[key] = e.target.value; if (onChange) onChange(); } },
+      options.map(function (o) { return el('option', { value: o[0], selected: String(obj[key]) === String(o[0]) }, o[1]); }));
+  }
+
+  function card(title, children, extraClass) {
+    return el('section', { class: 'lb-card ' + (extraClass || '') }, title ? el('h3', { text: title }) : null, children);
+  }
+
+  function pill(status) {
+    const labels = { success: 'OK', warning: 'Problems', failed: 'Failed', cancelled: 'Cancelled', running: 'Running' };
+    return el('span', { class: 'lb-pill lb-pill-' + status, text: labels[status] || status });
+  }
+
+  // ---------- loading and polling ----------
+
+  async function load() {
+    try {
+      S.boot = await api('bootstrap');
+      S.loadError = '';
+      const finishingRestore = S.mode === 'disaster' && S.restore && S.restore.started;
+      if (!finishingRestore) S.mode = S.boot.config.setupComplete ? 'main' : (S.mode === 'main' ? 'welcome' : S.mode);
+      if (S.boot.job && S.boot.job.status === 'running') startPolling();
+    } catch (e) {
+      S.loadError = e.message;
+    }
+    render();
+  }
+
+  function startPolling() {
+    if (S.polling) return;
+    S.polling = setInterval(async function () {
+      try {
+        const data = await api('job');
+        const wasRunning = S.boot.job && S.boot.job.status === 'running';
+        S.boot.job = data.job;
+        if (!data.job || data.job.status !== 'running') {
+          clearInterval(S.polling);
+          S.polling = null;
+          if (wasRunning) {
+            S.stats = {};
+            S.statsPending = {};
+            S.statsRound++;
+            if (S.restore && !S.restore.disaster) S.restore = null;
+            await load();
+            return;
+          }
+        }
+        updateJobViews();
+      } catch {
+        /* A missed poll is harmless; the next one will catch up. */
+      }
+    }, 1500);
+  }
+
+  function updateJobViews() {
+    const slot = document.getElementById('lb-job-slot');
+    if (slot) slot.replaceChildren(jobCard() || '');
+    const chip = document.getElementById('lb-job-chip');
+    if (chip) chip.replaceWith(jobChip());
+  }
+
+  // ---------- shell ----------
+
+  const FOCUSABLE = 'button, input, select, textarea, summary';
+
+  function render() {
+    // The page is rebuilt on every change, so remember which control had the keyboard.
+    // Only when the same screen is being redrawn: on a new screen the same position is an unrelated control.
+    const screen = [S.mode, S.tab, S.wizard ? S.wizard.step : '', S.settings ? S.settings.destinations.length : ''].join('/');
+    const before = screen === S.screen ? Array.prototype.indexOf.call(root.querySelectorAll(FOCUSABLE), document.activeElement) : -1;
+    const tag = before === -1 ? '' : document.activeElement.tagName;
+    S.screen = screen;
+    draw();
+    if (before !== -1) {
+      const again = root.querySelectorAll(FOCUSABLE)[before];
+      if (again && again.tagName === tag) again.focus();
+    }
+  }
+
+  function draw() {
+    root.replaceChildren();
+    if (S.loadError) {
+      root.appendChild(card('Lifeboat could not load', [el('p', { text: S.loadError }), button('Try again', load, 'primary')]));
+      return;
+    }
+    if (!S.boot) {
+      root.appendChild(el('div', { class: 'lb-loading', text: 'Loading…' }));
+      return;
+    }
+    if (S.boot.configUnreadable) {
+      root.appendChild(card('Lifeboat\'s saved settings cannot be read', [
+        el('p', { text: 'The settings file on the flash drive is damaged. Nothing has been changed. Your backups are safe in your storage.' }),
+        el('p', { text: 'Restore /boot/config/plugins/lifeboat/config.json from a flash backup. If you have none, delete that file and choose "Restore from a backup" with your recovery kit.' }),
+        button('Try again', load, 'primary')]));
+      return;
+    }
+    if (!S.boot.engineReady) {
+      root.appendChild(el('div', { class: 'lb-banner lb-banner-bad', text: 'The backup engine is missing. Remove and reinstall the Lifeboat plugin to fix this.' }));
+    }
+    if (S.mode === 'welcome') root.appendChild(viewWelcome());
+    else if (S.mode === 'wizard') root.appendChild(viewWizard());
+    else if (S.mode === 'disaster') root.appendChild(viewDisaster());
+    else root.appendChild(viewMain());
+  }
+
+  function jobChip() {
+    const job = S.boot.job;
+    if (!job || job.status !== 'running') return el('span', { id: 'lb-job-chip' });
+    return el('span', { id: 'lb-job-chip', class: 'lb-chip' }, (job.type === 'restore' ? 'Restoring' : 'Backing up') + '… ' + Math.round(job.percent) + '%');
+  }
+
+  function viewMain() {
+    const tabs = [['dashboard', 'Dashboard'], ['restore', 'Restore'], ['settings', 'Settings'], ['kit', 'Recovery kit']];
+    const nav = el('nav', { class: 'lb-tabs', role: 'tablist' }, tabs.map(function (t) {
+      return el('button', { type: 'button', role: 'tab', 'aria-selected': S.tab === t[0] ? 'true' : 'false',
+        class: 'lb-tab' + (S.tab === t[0] ? ' lb-tab-on' : ''), onclick: function () {
+          // Always list backups afresh: one may have finished since the last look.
+          if (t[0] === 'restore' && S.tab !== 'restore') S.restore = null;
+          S.tab = t[0];
+          render();
+        } }, t[1]);
+    }), jobChip());
+    const view = { dashboard: viewDashboard, restore: viewRestoreTab, settings: viewSettings, kit: viewKit }[S.tab]();
+    return el('div', { class: 'lb-wrap' }, nav, view);
+  }
+
+  // ---------- welcome ----------
+
+  function viewWelcome() {
+    const choice = function (title, text, label, onClick, kind) {
+      return el('div', { class: 'lb-choice' }, el('h3', { text: title }), el('p', { text: text }), button(label, onClick, kind));
+    };
+    return el('div', { class: 'lb-wrap lb-narrow' },
+      el('div', { class: 'lb-hero' }, el('h2', { text: 'Welcome to Lifeboat' }),
+        el('p', { text: 'Back up what matters on this server to cloud storage, and get it all back with one button if the worst happens.' })),
+      el('div', { class: 'lb-choices' },
+        choice('Set up backups', 'Choose where to back up to and what to protect. It takes about two minutes.', 'Get started', function () {
+          S.wizard = { step: 0, dest: { provider: '', name: '', settings: {} }, test: null, items: U.defaultItems(S.boot.items),
+            schedule: Object.assign({}, S.boot.config.schedule), password: '', confirm: '', stored: false };
+          S.mode = 'wizard';
+          render();
+        }, 'primary'),
+        choice('Restore from a backup', 'Rebuilding a server? Connect to your existing backups and bring everything back.', 'Restore', function () {
+          S.restore = newRestore({ destination: { id: 'restore', provider: '', name: '', settings: {} }, password: '' }, true);
+          S.mode = 'disaster';
+          render();
+        }, 'secondary')));
+  }
+
+  // ---------- destination form ----------
+
+  function providerDef(id) {
+    return S.boot.providers.find(function (p) { return p.id === id; });
+  }
+
+  function providerPicker(dest, onPick) {
+    return el('div', { class: 'lb-providers' }, S.boot.providers.map(function (p) {
+      return el('button', { type: 'button', class: 'lb-provider' + (dest.provider === p.id ? ' lb-provider-on' : ''), 'aria-pressed': dest.provider === p.id ? 'true' : 'false',
+        onclick: function () { dest.provider = p.id; dest.settings = {}; if (!dest.name) dest.name = ''; onPick(); } },
+      el('strong', { text: p.name }),
+      el('span', { class: 'lb-help', text: p.pricing ? 'About $' + p.pricing.storagePerGbMonthUsd + ' per GB a month' + (p.pricing.freeGb ? ', first ' + p.pricing.freeGb + ' GB free' : '') + ' (list price, checked ' + p.pricing.checked + ')' : (p.engine === 'local' ? 'No running cost' : 'See the provider for pricing') }));
+    }));
+  }
+
+  function destinationFields(dest) {
+    const def = providerDef(dest.provider);
+    if (!def) return null;
+    return el('div', { class: 'lb-form' },
+      def.help ? el('p', { class: 'lb-help', text: def.help }) : null,
+      def.fields.map(function (f) {
+        const saved = dest.secretsSet && dest.secretsSet[f.key];
+        return field(f.label + (f.required ? '' : ' (optional)'), input(dest.settings, f.key, {
+          type: f.type === 'secret' ? 'password' : 'text', autocomplete: 'off', spellcheck: 'false',
+          placeholder: saved ? 'Saved. Leave blank to keep it.' : (f.placeholder || (f.default ? f.default : '')),
+        }), f.help);
+      }));
+  }
+
+  // ---------- selection list ----------
+
+  function selectionList(items, onChange) {
+    const inventory = {};
+    S.boot.items.forEach(function (i) { inventory[i.id] = i; });
+    const rows = Object.keys(items).map(function (id) {
+      const item = items[id];
+      const info = inventory[id] || (id.indexOf('container:') === 0
+        ? { id: id, type: 'container', name: id.replace('container:', ''), detail: 'This container no longer exists.', dataPaths: item.paths, otherPaths: [] }
+        : { id: id, type: id, name: id === 'flash' ? 'Unraid settings (flash drive)' : 'Virtual machine definitions', detail: 'Not available on this server right now.' });
+      const isContainer = info.type === 'container';
+      const allPaths = isContainer ? (info.dataPaths || []).concat(info.otherPaths || [], item.paths).filter(function (p, i, a) { return a.indexOf(p) === i; }) : [];
+      const details = isContainer ? el('details', { class: 'lb-folders' },
+        el('summary', { text: U.plural(item.paths.length, 'folder') + ' selected' }),
+        allPaths.length === 0 ? el('p', { class: 'lb-help', text: 'This container stores nothing outside itself, so there is nothing to back up.' }) : null,
+        allPaths.map(function (path) {
+          const state = { on: item.paths.indexOf(path) !== -1 };
+          return check(state, 'on', path, (info.otherPaths || []).indexOf(path) !== -1 ? 'Shared or media folder. Usually large; leave off unless you need it.' : '', function () {
+            item.paths = state.on ? item.paths.concat([path]) : item.paths.filter(function (p) { return p !== path; });
+            details.querySelector('summary').textContent = U.plural(item.paths.length, 'folder') + ' selected';
+            onChange();
+          });
+        })) : null;
+      return el('div', { class: 'lb-item' + (item.gone ? ' lb-item-gone' : '') },
+        el('label', { class: 'lb-item-main' },
+          el('input', { type: 'checkbox', checked: item.enabled, 'aria-label': 'Back up ' + info.name, onchange: function (e) { item.enabled = e.target.checked; onChange(); } }),
+          el('span', { class: 'lb-item-text' },
+            el('strong', {}, info.name, isContainer && info.running ? el('span', { class: 'lb-running', text: 'running' }) : null),
+            el('span', { class: 'lb-help', text: info.detail || '' }))),
+        isContainer ? el('div', { class: 'lb-item-side' },
+          select(item, 'mode', [['stop', 'Stop while copying (safest)'], ['live', 'Keep running']], onChange)) : null,
+        details);
+    });
+    const counter = el('p', { class: 'lb-help' });
+    const update = function () {
+      const n = Object.keys(items).filter(function (id) { return items[id].enabled; }).length;
+      counter.textContent = U.plural(n, 'item') + ' selected.';
+    };
+    update();
+    const all = function (value) {
+      return function () {
+        Object.keys(items).forEach(function (id) {
+          // "Select all" means everything that can be backed up: not removed containers, not ones with no folders.
+          items[id].enabled = value && !!inventory[id] && (items[id].paths.length > 0 || id.indexOf('container:') !== 0);
+        });
+        render();
+      };
+    };
+    const wrapped = onChange;
+    onChange = function () { update(); if (wrapped) wrapped(); };
+    return el('div', {},
+      S.boot.dockerError ? el('div', { class: 'lb-banner lb-banner-warn', text: 'Containers could not be listed: ' + S.boot.dockerError }) : null,
+      el('div', { class: 'lb-row' }, counter, el('span', { class: 'lb-spacer' }),
+        el('button', { type: 'button', class: 'lb-link', onclick: all(true) }, 'Select all'),
+        el('button', { type: 'button', class: 'lb-link', onclick: all(false) }, 'Select none')),
+      el('div', { class: 'lb-items' }, rows));
+  }
+
+  function scheduleForm(schedule) {
+    const weekday = field('Day', select(schedule, 'weekday', WEEKDAYS.map(function (d, i) { return [i, d]; })));
+    const sync = function () { weekday.style.display = schedule.frequency === 'weekly' ? '' : 'none'; };
+    sync();
+    return el('div', { class: 'lb-form' },
+      check(schedule, 'enabled', 'Back up automatically'),
+      el('div', { class: 'lb-grid' },
+        field('How often', select(schedule, 'frequency', [['daily', 'Every day'], ['weekly', 'Once a week']], sync)),
+        weekday,
+        field('Time', input(schedule, 'time', { type: 'time' }), 'Pick a quiet hour: containers are stopped briefly while they are copied.')));
+  }
+
+  // ---------- setup wizard ----------
+
+  function viewWizard() {
+    const w = S.wizard;
+    const steps = ['Destination', 'What to back up', 'Schedule', 'Password'];
+    const progress = el('ol', { class: 'lb-steps' }, steps.map(function (name, i) {
+      return el('li', { class: i === w.step ? 'lb-step-on' : (i < w.step ? 'lb-step-done' : ''), 'aria-current': i === w.step ? 'step' : false }, name);
+    }));
+    let body;
+    if (w.step === 0) {
+      body = [el('h3', { text: 'Where should backups go?' }), providerPicker(w.dest, function () { w.test = null; render(); }),
+        // Editing any detail means the earlier test no longer says anything about what will be saved.
+        el('div', { oninput: function () {
+          w.edits = (w.edits || 0) + 1; // a test still in flight no longer counts either
+          if (!w.test) return;
+          w.test = null;
+          const status = root.querySelector('.lb-test-status');
+          if (status) status.textContent = 'Changed. Test the connection again.';
+        } }, destinationFields(w.dest)),
+        w.dest.provider ? el('div', { class: 'lb-row' },
+          button('Test connection', async function () {
+            w.test = null;
+            const edits = w.edits || 0;
+            const result = await api('testDestination', { destination: w.dest }).catch(function (e) { return { ok: false, message: e.message }; });
+            w.test = (w.edits || 0) === edits ? result : null;
+            render();
+            if (!w.test) root.querySelector('.lb-test-status').textContent = 'Changed. Test the connection again.';
+          }, 'secondary'),
+          el('span', { class: 'lb-test-status ' + (w.test ? (w.test.ok ? 'lb-good' : 'lb-bad') : 'lb-help'), role: 'status', text: w.test ? w.test.message : '' })) : null,
+        w.test && w.test.hasBackups ? el('div', { class: 'lb-banner lb-banner-warn',
+          text: 'This destination already holds Lifeboat backups. To keep using them you must enter the same encryption password as before; a different one will be refused. To rebuild a server from them, go back and choose Restore.' }) : null];
+    } else if (w.step === 1) {
+      body = [el('h3', { text: 'What should be backed up?' }),
+        el('p', { class: 'lb-help', text: 'Everything that holds your own data is ticked. Media libraries and other large shared folders are left out; you can add them per container.' }),
+        selectionList(w.items)];
+    } else if (w.step === 2) {
+      body = [el('h3', { text: 'When should backups run?' }), scheduleForm(w.schedule)];
+    } else {
+      const problem = el('span', { class: 'lb-bad', role: 'alert' });
+      body = [el('h3', { text: 'Choose an encryption password' }),
+        el('p', { text: 'Your backups are encrypted on this server before they are uploaded. Nobody can read them without this password, including you. It cannot be reset.' }),
+        el('div', { class: 'lb-form' },
+          field('Password', input(w, 'password', { type: 'text', autocomplete: 'off', spellcheck: 'false', id: 'lb-pw' })),
+          field('Type it again', input(w, 'confirm', { type: 'text', autocomplete: 'off', spellcheck: 'false', id: 'lb-pw2' })),
+          el('div', { class: 'lb-row' }, el('button', { type: 'button', class: 'lb-link', onclick: function () {
+            const random = new Uint32Array(6);
+            crypto.getRandomValues(random);
+            w.password = w.confirm = U.generatePassword(Array.from(random));
+            render();
+          } }, 'Suggest a strong password')),
+          check(w, 'stored', 'I have saved this password somewhere outside this server', 'A password manager on another device, or on paper. Not on this server.'),
+          problem)];
+      body.problem = problem;
+    }
+    const next = button(w.step === 3 ? 'Finish setup' : 'Continue', async function () {
+      if (w.step === 0 && !(w.test && w.test.ok)) throw new Error('Test the connection first.');
+      if (w.step === 3) {
+        const issue = U.passwordProblem(w.password, w.confirm, S.boot.minPasswordLength) || (w.stored ? '' : 'Confirm that you have saved the password.');
+        if (issue) {
+          body.problem.textContent = issue;
+          return;
+        }
+        const def = providerDef(w.dest.provider);
+        await api('saveConfig', { config: {
+          setupComplete: true, password: w.password, items: w.items, schedule: w.schedule,
+          destinations: [{ id: U.slug(def.name, []), name: def.name, provider: w.dest.provider, enabled: true, settings: w.dest.settings }],
+        } });
+        S.mode = 'main';
+        S.tab = 'kit';
+        S.wizard = null;
+        toast('Lifeboat is set up. Save your recovery kit, then run the first backup.', 'good');
+        await load();
+        return;
+      }
+      w.step++;
+      render();
+    }, 'primary');
+    return el('div', { class: 'lb-wrap lb-narrow' }, progress, card('', body),
+      el('div', { class: 'lb-actions' },
+        el('button', { type: 'button', class: 'lb-btn lb-btn-secondary', onclick: function () {
+          if (w.step === 0) S.mode = 'welcome'; else w.step--;
+          render();
+        } }, 'Back'), next));
+  }
+
+  // ---------- dashboard ----------
+
+  function jobCard() {
+    const job = S.boot.job;
+    if (!job) return null;
+    const running = job.status === 'running';
+    if (!running && now() - (job.finished || 0) > 600) return null;
+    const title = (job.type === 'restore' ? 'Restore' : 'Backup') + (running ? ' in progress' : ' ' + ({ success: 'finished', warning: 'finished with problems', failed: 'failed', cancelled: 'cancelled' }[job.status] || job.status));
+    const bytes = job.bytesTotal > 0 ? U.formatBytes(job.bytesDone) + ' of ' + U.formatBytes(job.bytesTotal) : '';
+    return card(title, [
+      el('p', { class: 'lb-job-step', text: job.step }),
+      running ? el('div', { class: 'lb-bar', role: 'progressbar', 'aria-label': job.type === 'restore' ? 'Restore progress' : 'Backup progress', 'aria-valuemin': '0', 'aria-valuemax': '100', 'aria-valuenow': String(Math.round(job.percent)) },
+        el('div', { class: 'lb-bar-fill', style: 'width:' + Math.max(2, Math.min(100, job.percent)) + '%' })) : null,
+      el('div', { class: 'lb-row' },
+        el('span', { class: 'lb-help', text: [job.itemCount ? 'Item ' + job.itemIndex + ' of ' + job.itemCount : '', bytes, 'Running for ' + U.formatDuration((job.finished || now()) - job.started)].filter(Boolean).join(' · ') }),
+        el('span', { class: 'lb-spacer' }),
+        el('button', { type: 'button', class: 'lb-link', onclick: function () { S.showLog = !S.showLog; updateJobViews(); } }, S.showLog ? 'Hide details' : 'Show details'),
+        running ? button('Cancel', async function () {
+          if (await confirmDialog('Cancel this ' + job.type + '?', el('p', { text: 'It stops after the current step. Containers that were stopped are started again.' }), 'Cancel it', true)) {
+            await api('cancel');
+            toast('Cancelling…');
+          }
+        }, 'secondary') : null),
+      S.showLog ? el('pre', { class: 'lb-log', tabindex: '0', text: (job.log || []).join('\n') }) : null,
+    ], 'lb-job lb-job-' + job.status);
+  }
+
+  function viewDashboard() {
+    const boot = S.boot;
+    const h = U.health(boot, now());
+    const running = boot.job && boot.job.status === 'running';
+    const hero = el('section', { class: 'lb-card lb-health lb-health-' + h.level },
+      el('div', { class: 'lb-health-icon', 'aria-hidden': 'true' }),
+      el('div', { class: 'lb-health-text' }, el('h2', { text: h.title }), el('p', { text: h.detail }),
+        el('p', { class: 'lb-help', text: boot.nextBackup ? 'Next backup: ' + when(boot.nextBackup) + '.' : 'Automatic backups are off.' })),
+      button('Back up now', async function () {
+        await api('runBackup');
+        boot.job = { type: 'backup', status: 'running', step: 'Starting', percent: 0, started: now(), log: [], itemIndex: 0, itemCount: 0, bytesDone: 0, bytesTotal: 0 };
+        startPolling();
+        render();
+      }, 'primary', { disabled: running || !boot.engineReady }));
+
+    const destinations = boot.config.destinations.map(function (d) {
+      const stats = S.stats[d.id];
+      const line = el('p', { class: 'lb-stat', text: stats ? (stats.error ? 'Could not read size' : U.formatBytes(stats.bytes)) : 'Measuring…' });
+      const cost = el('p', { class: 'lb-help', text: stats && !stats.error
+        ? (stats.monthlyUsd === null ? '' : 'About $' + stats.monthlyUsd.toFixed(2) + ' a month at list price. Check your provider for the current rate.') : '' });
+      if (!stats && !S.statsPending[d.id]) {
+        const asked = S.statsRound;
+        S.statsPending[d.id] = true;
+        api('stats', { destinationId: d.id }).then(function (data) { return data; }, function (e) { return { error: e.message }; })
+          .then(function (answer) {
+            if (S.statsRound !== asked) return; // a job finished meanwhile: this size is out of date
+            S.stats[d.id] = answer;
+            delete S.statsPending[d.id];
+            if (S.tab === 'dashboard' && S.mode === 'main' && !(S.boot.job && S.boot.job.status === 'running')) render(); });
+      }
+      return el('div', { class: 'lb-dest' + (d.enabled ? '' : ' lb-dest-off') },
+        el('strong', { text: d.name }), el('span', { class: 'lb-help', text: (providerDef(d.provider) || {}).name + (d.enabled ? '' : ' · paused') }), line, cost);
+    });
+
+    const m = boot.maintenance || {};
+    const checks = el('p', { class: 'lb-help', text:
+      'Integrity check: ' + (m.lastCheck ? (m.lastCheckOk ? 'passed ' : 'FAILED ') + U.formatAgo(m.lastCheck, now()) : 'not run yet') +
+      ' · Test restore: ' + (m.lastTestRestore ? (m.lastTestRestoreOk ? 'passed ' : 'FAILED ') + U.formatAgo(m.lastTestRestore, now()) : 'not run yet') + '.' });
+
+    const history = boot.history.length === 0 ? el('p', { class: 'lb-help', text: 'Nothing has run yet.' }) :
+      el('div', { class: 'lb-history' }, boot.history.map(function (run) {
+        const problems = (run.items || []).filter(function (i) { return i.status !== 'success' || i.message; });
+        return el('details', { class: 'lb-run' },
+          el('summary', {}, pill(run.status), el('span', { class: 'lb-run-what', text: (run.type === 'restore' ? 'Restore' : 'Backup') + (run.trigger === 'schedule' ? ' (scheduled)' : '') }),
+            el('span', { class: 'lb-run-when', text: when(run.started) }), el('span', { class: 'lb-run-msg', text: run.message || '' })),
+          el('div', { class: 'lb-run-body' },
+            el('p', { class: 'lb-help', text: 'Took ' + U.formatDuration((run.finished || run.started) - run.started) + (run.bytesAdded ? ' · ' + U.formatBytes(run.bytesAdded) + ' uploaded' : '') + ' · ' + U.plural((run.items || []).length, 'item') }),
+            problems.map(function (i) { return el('p', {}, pill(i.status), ' ', el('strong', { text: i.name }), i.message ? ': ' + i.message : ''); }),
+            Object.keys(run.destinations || {}).filter(function (id) { return run.destinations[id].message; }).map(function (id) {
+              return el('p', {}, pill(run.destinations[id].status), ' ', el('strong', { text: run.destinations[id].name }), ': ' + run.destinations[id].message);
+            }),
+            (run.maintenance || []).map(function (line) { return el('p', { class: 'lb-help', text: line }); })));
+      }));
+
+    return el('div', {}, hero, el('div', { id: 'lb-job-slot' }, jobCard()),
+      card('Where your backups are', [el('div', { class: 'lb-dests' }, destinations), checks]),
+      card('History', history));
+  }
+
+  // ---------- restore ----------
+
+  function newRestore(source, disaster) {
+    return { source: source, disaster: disaster, runs: null, snapshot: '', detail: null, selected: {}, categories: {}, keepPrevious: !disaster, error: '', connected: !disaster };
+  }
+
+  async function loadRuns(r) {
+    r.error = '';
+    r.runs = null;
+    r.detail = null;
+    try {
+      r.runs = (await api('runs', r.source)).runs;
+      r.connected = true;
+      if (r.runs.length > 0) await loadRun(r, r.runs[0].snapshot);
+    } catch (e) {
+      r.error = e.message;
+      r.runs = [];
+    }
+  }
+
+  async function loadRun(r, snapshot) {
+    r.snapshot = snapshot;
+    r.detail = null;
+    r.detail = await api('run', Object.assign({ snapshot: snapshot }, r.source));
+    r.selected = {};
+    r.categories = {};
+    r.detail.items.forEach(function (i) { r.selected[i.id] = r.disaster; });
+    Object.keys(S.boot.flashCategories).forEach(function (c) { r.categories[c] = S.boot.flashCategories[c].default; });
+  }
+
+  function restorePanel(r) {
+    if (r.error) {
+      return el('div', {}, el('div', { class: 'lb-banner lb-banner-bad', role: 'alert', text: r.error }),
+        r.disaster ? null : button('Try again', async function () {
+          r.error = '';
+          r.runs = null;
+          render();
+          await loadRuns(r);
+          render();
+        }, 'secondary'));
+    }
+    if (r.runs === null) return el('p', { class: 'lb-loading', text: 'Looking for backups…' });
+    if (r.runs.length === 0) return el('p', { text: 'There are no backups at this destination yet.' });
+    const picker = field('Backup from', el('select', { class: 'lb-input', onchange: async function (e) {
+      await loadRun(r, e.target.value).catch(function (err) { r.error = err.message; });
+      render();
+    } }, r.runs.map(function (run) { return el('option', { value: run.snapshot, selected: run.snapshot === r.snapshot }, when(run.time)); })));
+    if (!r.detail) return el('div', {}, picker, el('p', { class: 'lb-loading', text: 'Reading that backup…' }));
+
+    const flashOptions = el('div', { class: 'lb-sub' }, Object.keys(S.boot.flashCategories).map(function (c) {
+      return check(r.categories, c, S.boot.flashCategories[c].label, S.boot.flashCategories[c].help);
+    }));
+    const syncFlash = function () { flashOptions.style.display = r.selected.flash ? '' : 'none'; };
+    syncFlash();
+    const items = r.detail.items.map(function (item) {
+      const note = item.type === 'container'
+        ? (item.presentHere ? 'Its data is replaced with the backed-up copy.' : (item.hasTemplate ? 'Not on this server: it will be recreated from its template.' : 'Not on this server and no template was saved: only its data is restored.'))
+        : (item.type === 'flash' ? 'Choose which settings to bring back.' : 'Machines that already exist are left untouched.');
+      return el('div', { class: 'lb-item' }, check(r.selected, item.id, item.name, note, syncFlash), item.id === 'flash' ? flashOptions : null);
+    });
+    const all = function (value) {
+      return function () { r.detail.items.forEach(function (i) { r.selected[i.id] = value; }); render(); };
+    };
+    const go = button(r.disaster ? 'Restore everything selected' : 'Restore selected', async function () {
+      const chosen = r.detail.items.filter(function (i) { return r.selected[i.id]; });
+      if (chosen.length === 0) throw new Error('Tick at least one item to restore.');
+      const list = el('ul', {}, chosen.map(function (i) { return el('li', { text: i.name }); }));
+      const ok = await confirmDialog('Restore ' + U.plural(chosen.length, 'item') + '?', [
+        el('p', { text: 'Backup from ' + when(r.runs.find(function (x) { return x.snapshot === r.snapshot; }).time) + '. Running containers in this list are stopped, their data is replaced, and they are started again.' }),
+        list,
+        el('p', { class: 'lb-help', text: r.keepPrevious ? 'The current data is kept next to the restored copy.' : 'The current data of these items is deleted.' })],
+      'Restore', true);
+      if (!ok) return;
+      await api('restore', Object.assign({
+        snapshot: r.snapshot, items: chosen.map(function (i) { return i.id; }), keepPrevious: r.keepPrevious, adoptConfig: r.disaster,
+        flashCategories: Object.keys(r.categories).filter(function (c) { return r.categories[c]; }),
+      }, r.source));
+      S.boot.job = { type: 'restore', status: 'running', step: 'Starting', percent: 0, started: now(), log: [], itemIndex: 0, itemCount: 0, bytesDone: 0, bytesTotal: 0 };
+      startPolling();
+      if (r.disaster) r.started = true; else S.tab = 'dashboard';
+      render();
+    }, 'danger');
+    return el('div', {}, picker,
+      el('p', { class: 'lb-help', text: 'Made on ' + (r.detail.hostname || 'unknown server') + (r.detail.unraidVersion ? ', Unraid ' + r.detail.unraidVersion : '') + '.' }),
+      el('div', { class: 'lb-row' }, el('span', { class: 'lb-spacer' }),
+        el('button', { type: 'button', class: 'lb-link', onclick: all(true) }, 'Select all'),
+        el('button', { type: 'button', class: 'lb-link', onclick: all(false) }, 'Select none')),
+      el('div', { class: 'lb-items' }, items),
+      check(r, 'keepPrevious', 'Keep the current data as well', 'Each replaced folder is kept beside the restored one with ".lifeboat-previous" in its name. Uses extra disk space until you delete it.'),
+      el('div', { class: 'lb-actions' }, go));
+  }
+
+  function viewRestoreTab() {
+    const dests = S.boot.config.destinations;
+    if (!S.restore || S.restore.disaster) {
+      S.restore = newRestore({ destinationId: dests[0].id }, false);
+      loadRuns(S.restore).then(render);
+    }
+    const r = S.restore;
+    const which = dests.length > 1 ? field('Restore from', el('select', { class: 'lb-input', onchange: function (e) {
+      S.restore = newRestore({ destinationId: e.target.value }, false);
+      loadRuns(S.restore).then(render);
+      render();
+    } }, dests.map(function (d) { return el('option', { value: d.id, selected: d.id === r.source.destinationId }, d.name); }))) : null;
+    return card('Restore from a backup', [
+      el('p', { text: 'Bring back one container, your Unraid settings, or everything, from any backup that is still kept.' }), which, restorePanel(r)]);
+  }
+
+  function viewDisaster() {
+    const r = S.restore;
+    if (r.started) {
+      const job = S.boot.job;
+      const done = job && job.status !== 'running';
+      const worked = done && (job.status === 'success' || job.status === 'warning');
+      const leave = function () {
+        S.restore = null;
+        S.mode = 'welcome';
+        return load();
+      };
+      return el('div', { class: 'lb-wrap lb-narrow' }, el('div', { id: 'lb-job-slot' }, jobCard()),
+        worked ? card('What to do next', [
+          el('p', { text: 'If any settings were restored, restart the array or reboot for them to take effect.' }),
+          el('p', { text: 'Lifeboat has taken over the settings stored in the backup, so scheduled backups carry on as before.' }),
+          button('Continue', leave, 'primary')]) : null,
+        done && !worked ? card('The restore did not finish', [
+          el('p', { text: 'Nothing is lost: your backups are unchanged. Check the messages above, then try again.' }),
+          el('div', { class: 'lb-actions' },
+            button('Try again', function () { r.started = false; render(); }, 'primary'),
+            button('Leave', leave, 'secondary'))]) : null);
+    }
+    const connect = card('Connect to your backups', [
+      el('p', { text: 'Enter the details from your recovery kit.' }),
+      providerPicker(r.source.destination, render),
+      destinationFields(r.source.destination),
+      r.source.destination.provider ? field('Encryption password', input(r.source, 'password', { type: 'password', autocomplete: 'off' })) : null,
+      r.source.destination.provider ? el('div', { class: 'lb-actions' }, button('Find my backups', async function () {
+        await loadRuns(r);
+        render();
+      }, 'primary')) : null]);
+    return el('div', { class: 'lb-wrap lb-narrow' },
+      el('div', { class: 'lb-hero' }, el('h2', { text: 'Restore from a backup' })),
+      connect,
+      r.connected || r.error ? card('Choose what to restore', restorePanel(r)) : null,
+      el('div', { class: 'lb-actions' }, el('button', { type: 'button', class: 'lb-btn lb-btn-secondary', onclick: function () { S.mode = 'welcome'; S.restore = null; render(); } }, 'Back')));
+  }
+
+  // ---------- settings ----------
+
+  function viewSettings() {
+    if (!S.settings) {
+      S.settings = JSON.parse(JSON.stringify(S.boot.config));
+      S.settings.items = U.mergeItems(S.settings.items, S.boot.items);
+    }
+    const c = S.settings;
+    const destList = el('div', { class: 'lb-items' }, c.destinations.map(function (d, index) {
+      return el('details', { class: 'lb-item', open: d.isNew || d.open, ontoggle: function (e) { d.open = e.target.open; } },
+        el('summary', {}, el('strong', { text: d.name || 'New destination' }), ' ', el('span', { class: 'lb-help', text: (providerDef(d.provider) || { name: 'Choose a provider' }).name + (d.enabled ? '' : ' · paused') })),
+        el('div', { class: 'lb-sub' },
+          d.isNew ? providerPicker(d, render) : null,
+          d.provider ? field('Name', input(d, 'name')) : null,
+          destinationFields(d),
+          d.provider ? check(d, 'enabled', 'Back up to this destination') : null,
+          el('div', { class: 'lb-row' },
+            d.provider ? button('Test connection', async function () {
+              const result = await api('testDestination', { destination: d });
+              toast(result.message, 'good');
+            }, 'secondary') : null,
+            el('span', { class: 'lb-spacer' }),
+            c.destinations.length > 1 ? el('button', { type: 'button', class: 'lb-link lb-bad', onclick: async function () {
+              if (await confirmDialog('Remove ' + (d.name || 'this destination') + '?', el('p', { text: 'Lifeboat stops backing up to it. The backups already stored there are not deleted.' }), 'Remove', true)) {
+                c.destinations.splice(index, 1);
+                render();
+              }
+            } }, 'Remove') : null)));
+    }));
+    const save = button('Save changes', async function () {
+      const payload = JSON.parse(JSON.stringify(c));
+      payload.destinations.forEach(function (d) {
+        if (d.isNew) d.id = U.slug(d.name || (providerDef(d.provider) || {}).name || 'destination', payload.destinations.filter(function (x) { return x !== d; }).map(function (x) { return x.id; }));
+        delete d.isNew;
+        delete d.open;
+        delete d.unknownProvider;
+        delete d.secretsSet;
+      });
+      Object.keys(payload.items).forEach(function (id) { delete payload.items[id].gone; });
+      delete payload.hasPassword;
+      const result = await api('saveConfig', { config: payload });
+      S.boot.config = result.config;
+      S.boot.nextBackup = result.nextBackup;
+      S.settings = null;
+      S.stats = {};
+      S.statsPending = {};
+      S.statsRound++;
+      toast('Settings saved.', 'good');
+      render();
+    }, 'primary');
+    return el('div', {},
+      card('Destinations', [destList, el('div', { class: 'lb-row' }, el('button', { type: 'button', class: 'lb-link', onclick: function () {
+        c.destinations.push({ id: 'new-' + c.destinations.length, name: '', provider: '', enabled: true, settings: {}, isNew: true });
+        render();
+      } }, '+ Add another destination'))]),
+      card('What to back up', selectionList(c.items)),
+      card('Schedule', scheduleForm(c.schedule)),
+      card('How long to keep backups', el('div', { class: 'lb-grid' },
+        field('Daily backups', input(c.retention, 'daily', { type: 'number', min: '1', max: '365' }), 'One per day is kept for this many days.'),
+        field('Weekly backups', input(c.retention, 'weekly', { type: 'number', min: '0', max: '520' }), 'Then one per week for this many weeks.'),
+        field('Monthly backups', input(c.retention, 'monthly', { type: 'number', min: '0', max: '240' }), 'Then one per month for this many months.'))),
+      card('Alerts and checks', el('div', { class: 'lb-form' },
+        check(c.notify, 'onFailure', 'Tell me when a backup fails or has problems'),
+        check(c.notify, 'onSuccess', 'Tell me after every successful backup'),
+        field('Warn me if there has been no good backup for (days)', input(c.notify, 'staleDays', { type: 'number', min: '0', max: '365' }), '0 turns this off.'),
+        check(c.verify, 'checkWeekly', 'Check backup integrity every week'),
+        check(c.verify, 'testRestoreMonthly', 'Test-restore one item every month', 'Restores it to a temporary folder, verifies every file, then deletes the copy.'))),
+      card('Performance', el('div', { class: 'lb-grid' },
+        field('Upload speed limit (KB per second)', input(c.limits, 'uploadKbps', { type: 'number', min: '0' }), '0 means no limit.'),
+        field('Seconds to wait for a container to stop', input(c.limits, 'stopTimeout', { type: 'number', min: '5', max: '600' })))),
+      el('div', { class: 'lb-actions lb-sticky' },
+        el('button', { type: 'button', class: 'lb-btn lb-btn-secondary', onclick: function () { S.settings = null; render(); } }, 'Discard changes'), save));
+  }
+
+  // ---------- recovery kit ----------
+
+  function viewKit() {
+    const intro = card('Recovery kit', [
+      el('p', { text: 'The recovery kit is everything needed to get your data back if this server is lost: where the backups are, the keys to reach them, and the encryption password.' }),
+      el('p', { text: 'Print it or save it somewhere that is not this server. Without the encryption password, the backups cannot be read by anyone.' }),
+      el('div', { class: 'lb-actions' },
+        S.kit ? button('Print', function () { window.print(); }, 'primary') : null,
+        button(S.kit ? 'Hide' : 'Show recovery kit', async function () {
+          S.kit = S.kit ? null : await api('recoveryKit');
+          render();
+        }, S.kit ? 'secondary' : 'primary'))]);
+    if (!S.kit) return intro;
+    const k = S.kit;
+    const row = function (label, value) { return el('tr', {}, el('th', { scope: 'row', text: label }), el('td', {}, el('code', { text: value }))); };
+    const kit = el('section', { class: 'lb-card lb-kit', id: 'lb-kit' },
+      el('h2', { text: 'Lifeboat recovery kit' }),
+      el('p', { class: 'lb-help', text: 'Server: ' + k.hostname + ' · Created ' + new Date(k.created * 1000).toLocaleDateString() + ' · Lifeboat ' + k.version }),
+      el('h3', { text: 'Encryption password' }), el('table', { class: 'lb-kit-table' }, row('Password', k.password)),
+      k.destinations.map(function (d) {
+        return [el('h3', { text: d.name + ' (' + d.provider + ')' }),
+          el('table', { class: 'lb-kit-table' }, d.fields.map(function (f) { return row(f.label, f.value); }))];
+      }),
+      el('h3', { text: 'How to restore everything' }),
+      el('ol', {}, ['Install Unraid on a new USB stick, assign your drives and start the array.',
+        'Install the Lifeboat plugin and open Settings, then Lifeboat.',
+        'Choose "Restore from a backup" and enter the details above.',
+        'Press "Find my backups", then "Restore everything selected".'].map(function (t) { return el('li', { text: t }); })));
+    return el('div', {}, intro, kit);
+  }
+
+  load();
+})();

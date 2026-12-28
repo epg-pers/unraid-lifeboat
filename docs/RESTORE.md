@@ -1,21 +1,34 @@
-# Disaster restore
+# Restoring after losing the server
 
-Starting point: the server and its USB stick are gone.
+You need your recovery kit: the storage details and the encryption password.
 
 1. Write a fresh Unraid USB stick and boot the new server.
-2. Transfer the licence to the new stick through Unraid's site (licences are tied to the stick).
-3. Assign the drives and start the array.
-4. Install Lifeboat.
-5. Enter the storage keys and the encryption password from the recovery kit.
-6. Press **Restore everything**.
+2. Transfer the licence to the new stick through Unraid's site. Licences are tied to the stick.
+3. Assign the drives and start the array. Enable Docker.
+4. Install Lifeboat and open **Settings → Lifeboat**.
+5. Choose **Restore from a backup**, pick the provider and enter the details from the kit.
+6. Press **Find my backups**. The newest backup is selected; older ones are in the list.
+7. Press **Restore everything selected**.
 
-Lifeboat then, in order:
-
-1. Reads the newest manifest and shows the plan.
-2. Restores the flash config (shares, network, Docker templates, plugins).
-3. Recreates Docker networks.
-4. Restores each container's data, pulls its image and recreates it from its template, in start order.
-5. Restores VM definitions, and VM disks if they were included.
-6. Restores its own settings, so scheduled backups resume.
+Lifeboat then restores, in order: Docker networks, the chosen Unraid settings, each container's
+data and the container itself, virtual machine definitions, and its own settings.
 
 Steps 1 to 3 cannot be automated: Lifeboat cannot run before Unraid has an array.
+
+## Which settings to restore
+
+| Group | Default | Notes |
+|---|---|---|
+| Docker templates | on | Needed to recreate containers |
+| Share settings | on | Takes effect after the array restarts |
+| User scripts | on | |
+| Plugins and their settings | off | Installed at the next reboot |
+| Users, passwords and SSH keys | off | Replaces the current logins |
+| Network and system settings | off | Only for a replacement server with the same hardware layout |
+
+Disk assignments are never restored. Assign drives by hand.
+
+## Afterwards
+
+Restart the array, or reboot, for restored settings to take effect. Virtual disks are not part of
+the backup: virtual machines are registered again but need their disks.
