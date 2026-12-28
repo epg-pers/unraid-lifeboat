@@ -5,21 +5,27 @@ declare(strict_types=1);
 namespace Lifeboat;
 
 use Lifeboat\System\ContainerHost;
+use Lifeboat\System\VmHost;
 use Throwable;
 
 /**
  * Runs one backup: every enabled item to every enabled destination, then the
  * manifest and the retention policy. One item failing never stops the others,
- * and a container stopped for its backup is always started again.
+ * a container stopped for its backup is always started again, and a virtual
+ * machine's temporary snapshot is always merged back.
  */
 final class BackupJob
 {
     /** @var (callable():bool) */
     private $cancelled;
     private readonly Journal $journal;
+    private readonly ?VmSnapshots $snapshots;
+    /** @var callable(list<string>):bool */
+    private $resolves;
 
     /**
-     * @param callable():bool $cancelled
+     * @param callable():bool             $cancelled
+     * @param (callable(list<string>):bool)|null $resolves whether every one of these host names can be looked up; replaced in tests
      */
     public function __construct(
         private readonly Paths $paths,
@@ -27,9 +33,20 @@ final class BackupJob
         private readonly ContainerHost $containers,
         private readonly JobState $state,
         callable $cancelled,
+        ?VmHost $vms = null,
+        ?callable $resolves = null,
     ) {
+        $this->resolves = $resolves ?? static function (array $hosts): bool {
+            foreach ($hosts as $host) {
+                if (filter_var($host, FILTER_VALIDATE_IP) === false && @gethostbynamel($host) === false) {
+                    return false;
+                }
+            }
+            return true;
+        };
         $this->cancelled = $cancelled;
         $this->journal = new Journal($paths);
+        $this->snapshots = $vms === null ? null : new VmSnapshots($vms, $this->journal, fn (string $line) => $this->state->log($line));
     }
 
     /**
@@ -87,20 +104,28 @@ final class BackupJob
             $index++;
             $this->state->step("Backing up {$item['name']}", $index, count($todo));
             $record = $this->backupItem($item, $config, $clients, $runId);
+            // Kept out of the history: a machine's definition can hold a console password.
+            $extra = $record['manifest'] ?? [];
+            unset($record['manifest']);
             $run['items'][] = $record;
             $run['bytesAdded'] += $record['bytesAdded'];
             if ($record['status'] !== 'failed') {
                 // The manifest lists what was really saved, so a restore never touches anything else.
-                $manifestItems[] = array_merge($item['manifest'], ['paths' => $record['paths'], 'excludes' => $item['excludes'],
+                $manifestItems[] = array_merge($item['manifest'], $extra, ['paths' => $record['paths'], 'excludes' => $item['excludes'],
                     'partial' => !empty($record['partial']), 'snapshots' => $record['snapshots']]);
             }
         }
 
         if (($this->cancelled)()) {
             $stuck = array_column(array_filter($run['items'], static fn (array $i): bool => !empty($i['restartFailed'])), 'name');
-            return $this->finish($run, 'cancelled', $stuck === []
+            $unmerged = array_column(array_filter($run['items'], static fn (array $i): bool => !empty($i['snapshotStuck'])), 'name');
+            $message = $stuck === []
                 ? 'Cancelled. Containers that were stopped have been started again.'
-                : 'Cancelled. These containers could not be started again: ' . implode(', ', $stuck) . '.');
+                : 'Cancelled. These containers could not be started again: ' . implode(', ', $stuck) . '.';
+            if ($unmerged !== []) {
+                $message .= ' These virtual machines still use a temporary snapshot: ' . implode(', ', $unmerged) . '.';
+            }
+            return $this->finish($run, 'cancelled', $message);
         }
 
         $this->state->step('Saving the backup index');
@@ -172,6 +197,16 @@ final class BackupJob
                 $todo[] = ['id' => 'vms', 'name' => 'Virtual machine definitions', 'paths' => [$this->paths->libvirtDir], 'excludes' => $item['excludes'],
                     'container' => null, 'mode' => 'live',
                     'manifest' => ['id' => 'vms', 'type' => 'vms', 'name' => 'Virtual machine definitions', 'paths' => [$this->paths->libvirtDir]]];
+            } elseif (str_starts_with($itemId, 'folder:')) {
+                $name = (string) ($item['name'] ?? basename((string) ($item['paths'][0] ?? $itemId)));
+                $todo[] = ['id' => $itemId, 'name' => $name, 'paths' => $item['paths'], 'excludes' => $item['excludes'],
+                    'container' => null, 'mode' => 'live',
+                    'manifest' => ['id' => $itemId, 'type' => 'folder', 'name' => $name, 'paths' => $item['paths']]];
+            } elseif (str_starts_with($itemId, 'vm:')) {
+                $name = substr($itemId, strlen('vm:'));
+                // Its paths are the disk files, found when the snapshot is taken.
+                $todo[] = ['id' => $itemId, 'name' => $name, 'paths' => [], 'excludes' => [], 'container' => null, 'mode' => 'live', 'vm' => $name,
+                    'manifest' => ['id' => $itemId, 'type' => 'vm', 'name' => $name, 'paths' => []]];
             } else {
                 $name = substr($itemId, strlen('container:'));
                 $c = $live[$name] ?? null;
@@ -201,6 +236,57 @@ final class BackupJob
      */
     private function backupItem(array $item, array $config, array $clients, string $runId): array
     {
+        if (!isset($item['vm'])) {
+            return $this->copyItem($item, $config, $clients, $runId);
+        }
+        $name = (string) $item['vm'];
+        $failed = ['id' => $item['id'], 'name' => $item['name'], 'status' => 'failed', 'message' => '', 'snapshots' => [],
+            'bytesAdded' => 0, 'bytesTotal' => 0, 'files' => 0, 'paths' => []];
+        if ($this->snapshots === null) {
+            return array_merge($failed, ['message' => 'Virtual machines cannot be backed up on this server.']);
+        }
+        try {
+            $frozen = $this->snapshots->freeze($name);
+        } catch (Throwable $e) {
+            $this->state->log("{$item['name']}: {$e->getMessage()}");
+            return array_merge($failed, ['message' => $e->getMessage()]);
+        }
+        $problems = [];
+        try {
+            $record = $this->copyItem(array_merge($item, ['paths' => $frozen['paths']]), $config, $clients, $runId);
+        } finally {
+            // Whatever happened to the copy, the machine must not be left on its snapshot.
+            $problems = $this->snapshots->thaw($name, $frozen['frozen']);
+        }
+        if (!$frozen['wasRunning'] && $this->snapshots->startedMeanwhile($name)) {
+            $problems[] = 'The machine was started while it was being copied, so this copy may not be usable. It is copied again at the next backup.';
+            $record['partial'] = true;
+        }
+        $record['manifest'] = ['vm' => ['xml' => $frozen['xml'], 'running' => $frozen['wasRunning'], 'autostart' => $frozen['autostart'], 'disks' => $frozen['disks']]];
+        $warnings = array_merge($frozen['notes'], $problems);
+        foreach ($warnings as $line) {
+            $this->state->log("{$item['name']}: $line");
+        }
+        if ($warnings !== [] && $record['status'] === 'success') {
+            $record['status'] = 'warning';
+        }
+        if (array_filter($problems, static fn (string $p): bool => str_starts_with($p, 'IMPORTANT')) !== []) {
+            $record['snapshotStuck'] = true;
+        }
+        $record['message'] = trim(implode(' ', array_unique(array_merge([$record['message']], $warnings, $frozen['info']))));
+        return $record;
+    }
+
+    /**
+     * Copies one item's paths to every destination, stopping its container first when asked to.
+     *
+     * @param array<string,mixed>  $item
+     * @param array<string,mixed>  $config
+     * @param array<string,Restic> $clients
+     * @return array<string,mixed>
+     */
+    private function copyItem(array $item, array $config, array $clients, string $runId): array
+    {
         $record = ['id' => $item['id'], 'name' => $item['name'], 'status' => 'success', 'message' => '', 'snapshots' => [],
             'bytesAdded' => 0, 'bytesTotal' => 0, 'files' => 0, 'paths' => []];
         if (!empty($item['dockerDown'])) {
@@ -227,12 +313,28 @@ final class BackupJob
         }
 
         $stopped = false;
+        $info = [];
         try {
-            if ($item['container'] !== null && $item['mode'] === 'stop' && $this->isRunning($item['container'])) {
+            $live = $item['container'] !== null && $item['mode'] === 'stop' ? $this->find($item['container']) : null;
+            if ($live !== null && $live['running'] && Inventory::isNameserver($live['ip'], $this->paths->resolvConf)) {
+                $info[] = 'This container is this server\'s DNS, so it was copied while running: stopping it would cut the backup off from its storage.';
+                $this->state->log("{$item['name']} provides DNS for this server, so it is copied while running");
+            } elseif ($live !== null && $live['running']) {
                 $this->state->log("Stopping {$item['name']}");
                 $this->journal->stopped($item['container']);
                 $stopped = true;
                 $this->containers->stop($item['container'], (int) $config['limits']['stopTimeout']);
+                if (!$this->reachable($clients)) {
+                    // Whatever this container does for the network, the backup cannot run without it.
+                    $this->state->log("The storage cannot be reached with {$item['name']} stopped, so it is started again and copied while running");
+                    $this->containers->start($item['container']);
+                    $this->journal->started($item['container']);
+                    $stopped = false;
+                    $info[] = 'The storage could not be reached with this container stopped, so it was copied while running.';
+                    for ($wait = 0; $wait < 10 && !$this->reachable($clients); $wait++) {
+                        sleep(2);
+                    }
+                }
             }
             foreach ($clients as $destId => $client) {
                 if (($this->cancelled)()) {
@@ -275,8 +377,24 @@ final class BackupJob
         } elseif ($notes !== [] || count($record['snapshots']) < count($clients)) {
             $record['status'] = 'warning';
         }
-        $record['message'] = implode(' ', array_unique($notes));
+        $record['message'] = implode(' ', array_unique(array_merge($notes, $info)));
         return $record;
+    }
+
+    /**
+     * True when every internet destination's host name can still be looked up.
+     *
+     * @param array<string,Restic> $clients
+     */
+    private function reachable(array $clients): bool
+    {
+        $hosts = [];
+        foreach ($clients as $client) {
+            if ($client->host() !== '') {
+                $hosts[] = $client->host();
+            }
+        }
+        return ($this->resolves)(array_values(array_unique($hosts)));
     }
 
     /**
@@ -342,14 +460,17 @@ final class BackupJob
         }
     }
 
-    private function isRunning(string $name): bool
+    /**
+     * @return array{name:string,image:string,running:bool,mounts:list<array{source:string,destination:string}>,network:string,ip:string}|null
+     */
+    private function find(string $name): ?array
     {
         foreach ($this->containers->containers() as $c) {
             if ($c['name'] === $name) {
-                return $c['running'];
+                return $c;
             }
         }
-        return false;
+        return null;
     }
 
     /**

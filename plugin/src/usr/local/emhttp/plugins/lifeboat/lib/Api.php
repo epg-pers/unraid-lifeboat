@@ -43,6 +43,7 @@ final class Api
             'restore' => $this->restore($payload),
             'stats' => $this->stats((string) ($payload['destinationId'] ?? ''), !empty($payload['refresh'])),
             'recoveryKit' => $this->recoveryKit(),
+            'browse' => $this->browse((string) ($payload['path'] ?? '')),
             default => throw new InvalidArgumentException('Unknown request.'),
         };
     }
@@ -172,7 +173,7 @@ final class Api
     {
         [$destination, $password] = $this->resolveDestination($payload, true);
         $restic = $this->app->destinations->restic($destination, $password);
-        $manifest = Manifest::parse($restic->dump(self::snapshotId($payload), '/' . Manifest::FILENAME));
+        $manifest = Manifest::parse($restic->dump(self::snapshotId($payload), '/' . Manifest::FILENAME), $this->app->paths->mountRoot);
         $live = [];
         foreach ($this->app->inventory->items()['items'] as $item) {
             $live[$item['id']] = true;
@@ -182,8 +183,8 @@ final class Api
             $items[] = [
                 'id' => $item['id'], 'type' => $item['type'], 'name' => $item['name'], 'paths' => $item['paths'],
                 'image' => $item['container']['image'] ?? '',
-                'presentHere' => isset($live[$item['id']]),
-                'hasTemplate' => ($item['container']['templateXml'] ?? '') !== '',
+                'presentHere' => $item['type'] === 'folder' ? is_dir((string) ($item['paths'][0] ?? '')) : isset($live[$item['id']]),
+                'hasTemplate' => ($item['container']['templateXml'] ?? '') !== '' || ($item['vm']['xml'] ?? '') !== '',
             ];
         }
         return ['created' => $manifest['created'] ?? '', 'hostname' => $manifest['hostname'] ?? '',
@@ -252,6 +253,36 @@ final class Api
             Files::writeJson($cacheFile, $result);
         }
         return $result;
+    }
+
+    /**
+     * Lists the folders inside one folder, for choosing an extra folder to back up.
+     * Only /mnt is offered: that is where shares and pools live.
+     *
+     * @return array<string,mixed>
+     */
+    private function browse(string $path): array
+    {
+        $root = (string) realpath($this->app->paths->mountRoot);
+        $real = realpath($path === '' ? $root : Config::cleanPath($path));
+        if ($root === '' || $real === false || !is_dir($real) || ($real !== $root && !str_starts_with($real, $root . '/'))) {
+            throw new InvalidArgumentException('That folder cannot be opened.');
+        }
+        $folders = [];
+        foreach (scandir($real) ?: [] as $entry) {
+            if ($entry !== '.' && $entry !== '..' && is_dir($real . '/' . $entry) && !is_link($real . '/' . $entry)) {
+                $folders[] = $entry;
+            }
+        }
+        natcasesort($folders);
+        $selectable = true;
+        try {
+            Config::cleanFolder($real, $root);
+        } catch (InvalidArgumentException) {
+            $selectable = false;
+        }
+        return ['path' => $real, 'parent' => $real === $root ? null : dirname($real), 'selectable' => $selectable,
+            'folders' => array_slice(array_values($folders), 0, 1000)];
     }
 
     /**

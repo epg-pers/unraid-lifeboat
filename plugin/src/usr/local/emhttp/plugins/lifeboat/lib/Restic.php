@@ -32,6 +32,14 @@ final class Restic
     ) {
     }
 
+    /**
+     * The internet host this repository is stored at, or '' for a local folder.
+     */
+    public function host(): string
+    {
+        return preg_match('#^[a-z0-9]+:https?://([^/:]+)#i', $this->repository, $m) === 1 ? $m[1] : '';
+    }
+
     public const MISSING = 'missing';
     public const READY = 'ready';
     public const WRONG_PASSWORD = 'wrong-password';
@@ -202,9 +210,12 @@ final class Restic
      * @param list<string>                              $includes limit the restore to these paths
      * @param (callable(array<string,mixed>):void)|null $onProgress
      */
-    public function restore(string $snapshot, string $target, array $includes = [], bool $verify = false, ?callable $onProgress = null): void
+    public function restore(string $snapshot, string $target, array $includes = [], bool $verify = false, ?callable $onProgress = null, bool $sparse = false): void
     {
         $args = ['restore', '--json', '--target', $target];
+        if ($sparse) {
+            $args[] = '--sparse'; // empty stretches of a disk image take no space
+        }
         foreach ($includes as $path) {
             $args[] = '--include';
             $args[] = $path;

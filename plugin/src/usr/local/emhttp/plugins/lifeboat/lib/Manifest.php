@@ -38,9 +38,10 @@ final class Manifest
     }
 
     /**
+     * @param string $mountRoot where shares and pools are mounted
      * @return array<string,mixed>
      */
-    public static function parse(string $json): array
+    public static function parse(string $json, string $mountRoot = '/mnt'): array
     {
         $data = json_decode($json, true);
         if (!is_array($data) || !isset($data['version'], $data['items']) || !is_array($data['items'])) {
@@ -58,17 +59,26 @@ final class Manifest
             $type = (string) ($item['type'] ?? '');
             $name = (string) ($item['name'] ?? '');
             $snapshot = (string) ($item['snapshot'] ?? '');
-            if (!in_array($type, ['flash', 'vms', 'container'], true) || preg_match('/^[0-9a-f]{8,64}$/', $snapshot) !== 1) {
+            if (!in_array($type, ['flash', 'vms', 'container', 'vm', 'folder'], true) || preg_match('/^[0-9a-f]{8,64}$/', $snapshot) !== 1) {
                 continue;
             }
-            if ($type === 'container' && preg_match(Config::CONTAINER_NAME, $name) !== 1) {
+            $id = match ($type) {
+                'container', 'vm' => $type . ':' . $name,
+                'folder' => (string) ($item['id'] ?? ''),
+                default => $type,
+            };
+            try {
+                if (Config::itemType($id) !== $type) {
+                    continue;
+                }
+            } catch (InvalidArgumentException) {
                 continue;
             }
             $paths = [];
             foreach ((array) ($item['paths'] ?? []) as $path) {
-                $paths[] = Config::cleanPath((string) $path);
+                $paths[] = $type === 'folder' ? Config::cleanFolder((string) $path, $mountRoot) : Config::cleanPath((string) $path);
             }
-            $item['id'] = $type === 'container' ? 'container:' . $name : $type;
+            $item['id'] = $id;
             $item['paths'] = $paths;
             $item['excludes'] = array_values(array_map('strval', (array) ($item['excludes'] ?? [])));
             $items[] = $item;

@@ -4,16 +4,19 @@ Cloud backup and one-button disaster restore for Unraid, run entirely from the w
 
 The promise: the whole server is gone. You build a new one, install Lifeboat, enter your storage
 keys and your password, press **Restore everything selected**, and your containers, their data,
-your Unraid settings and your virtual machine definitions come back.
+your virtual machines, your chosen folders and your Unraid settings come back.
 
 ## What it does
 
 - Backs up each container's data folders, the Unraid flash configuration and virtual machine
   definitions to cloud storage, encrypted on the server before upload.
+- Backs up virtual machine disks while the machine keeps running, using a temporary snapshot that
+  is merged back afterwards. Each machine is opt-in, because disks are large.
+- Backs up any other folder you add, such as documents or the backups another program writes.
 - Stops each container while it is copied (or leaves it running, per container) and always starts
-  it again.
-- Restores one container, chosen settings, or everything, from any backup still kept. A container
-  that no longer exists is recreated from its saved template.
+  it again. The container this server uses for DNS is never stopped.
+- Restores one container, one virtual machine, one folder, chosen settings, or everything, from
+  any backup still kept. A container or machine that no longer exists is created again.
 - Runs on a schedule, removes old backups by a retention policy, checks backup integrity weekly and
   test-restores one item monthly.
 - Raises an Unraid notification when a backup fails or backups stop happening.
@@ -24,7 +27,8 @@ folder or USB drive. A provider is one JSON file, see [docs/DESIGN.md](docs/DESI
 
 ## What it does not do yet
 
-- Virtual disks are not backed up, only virtual machine definitions.
+- Physical disks passed through to a virtual machine are not backed up, only disk image files.
+- Files cannot be left out of an extra folder from the web UI.
 - Providers that need a browser sign-in (Google Drive, OneDrive, Dropbox) are not supported.
 - Folder sizes are not shown when choosing what to back up.
 

@@ -5,6 +5,7 @@ declare(strict_types=1);
 namespace Lifeboat;
 
 use Lifeboat\System\ContainerHost;
+use Lifeboat\System\VmHost;
 use Throwable;
 
 /**
@@ -12,7 +13,7 @@ use Throwable;
  */
 final class Inventory
 {
-    public function __construct(private readonly Paths $paths, private readonly ContainerHost $containers)
+    public function __construct(private readonly Paths $paths, private readonly ContainerHost $containers, private readonly ?VmHost $vms = null)
     {
     }
 
@@ -33,7 +34,7 @@ final class Inventory
             'id' => 'vms',
             'type' => 'vms',
             'name' => 'Virtual machine definitions',
-            'detail' => 'The settings of each virtual machine. Virtual disks are not included.',
+            'detail' => 'The settings of each virtual machine. To include a machine\'s disks, tick the machine itself.',
             'available' => is_dir($this->paths->libvirtDir),
             'recommended' => true,
         ];
@@ -49,6 +50,8 @@ final class Inventory
                     'available' => true,
                     'running' => $c['running'],
                     'recommended' => $split['data'] !== [],
+                    // Stopping the server's own DNS would cut the backup off from its storage.
+                    'keepRunning' => self::isNameserver($c['ip'], $this->paths->resolvConf),
                     'dataPaths' => $split['data'],
                     'otherPaths' => $split['other'],
                 ];
@@ -56,7 +59,67 @@ final class Inventory
         } catch (Throwable $e) {
             $dockerError = $e->getMessage();
         }
+        foreach ($this->machines() as $machine) {
+            $items[] = $machine;
+        }
         return ['items' => $items, 'dockerError' => $dockerError];
+    }
+
+    /**
+     * One item per virtual machine with disk files. Never ticked by default: the disks are large.
+     *
+     * @return list<array<string,mixed>>
+     */
+    private function machines(): array
+    {
+        $items = [];
+        try {
+            foreach ($this->vms?->defined() ?? [] as $name) {
+                if (preg_match(Config::VM_NAME, $name) !== 1) {
+                    continue;
+                }
+                $bytes = 0;
+                $files = 0;
+                foreach ($this->vms->disks($name) as $disk) {
+                    if ($disk['file']) {
+                        $files++;
+                        $bytes += (int) @filesize($disk['source']);
+                    }
+                }
+                if ($files === 0) {
+                    continue;
+                }
+                $items[] = [
+                    'id' => 'vm:' . $name,
+                    'type' => 'vm',
+                    'name' => $name,
+                    'detail' => 'Virtual machine with ' . ($files === 1 ? 'one virtual disk' : "$files virtual disks") . '. Copied while it keeps running.',
+                    'available' => true,
+                    'running' => $this->vms->running($name),
+                    'recommended' => false,
+                    'sizeBytes' => $bytes,
+                ];
+            }
+        } catch (Throwable) {
+            // The VM service is off or not answering: there is nothing to offer.
+        }
+        return $items;
+    }
+
+    /**
+     * True when this server looks up names through the given address.
+     */
+    public static function isNameserver(string $ip, string $resolvConf): bool
+    {
+        if ($ip === '') {
+            return false;
+        }
+        foreach (@file($resolvConf, FILE_IGNORE_NEW_LINES) ?: [] as $line) {
+            if (preg_match('/^\s*nameserver\s+(\S+)/', $line, $m) === 1 && $m[1] === $ip) {
+                return true;
+            }
+        }
+        return false;
     }
 
     /**

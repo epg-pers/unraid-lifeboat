@@ -38,6 +38,8 @@ final class RestoreJob
     /** @var (callable():bool) */
     private $cancelled;
     private readonly Journal $journal;
+    /** @var list<string> virtual machines registered during this restore */
+    private array $registered = [];
 
     /**
      * @param callable():bool $cancelled
@@ -97,6 +99,8 @@ final class RestoreJob
                         'flash' => $this->restoreFlash($restic, $item, $stage, (array) ($request['flashCategories'] ?? []), $adopt),
                         'vms' => $this->restoreVms($restic, $item, $stage),
                         'container' => $this->restoreContainer($restic, $item, $manifest, $keepPrevious, $stamp),
+                        'folder' => $this->restoreFolder($restic, $item, $keepPrevious, $stamp),
+                        'vm' => $this->restoreVm($restic, $item, $keepPrevious, $stamp, $stage),
                         default => throw new RuntimeException('Unknown kind of item.'),
                     };
                 } catch (Throwable $e) {
@@ -153,7 +157,9 @@ final class RestoreJob
             $weight = static fn (string $id): array => match (true) {
                 $id === 'flash' => [0, 0, $id],
                 str_starts_with($id, 'container:') => [1, $rank[$id] ?? PHP_INT_MAX, strtolower($id)],
-                default => [2, 0, $id],
+                str_starts_with($id, 'folder:') => [2, 0, $id],
+                str_starts_with($id, 'vm:') => [4, 0, strtolower($id)], // after the definitions, which bring the UEFI settings
+                default => [3, 0, $id],
             };
             return $weight($a) <=> $weight($b);
         });
@@ -192,7 +198,6 @@ final class RestoreJob
     private function restoreContainer(Restic $restic, array $item, array $manifest, bool $keepPrevious, string $stamp): string
     {
         $name = (string) $item['name'];
-        $paths = self::topLevel(array_values((array) $item['paths']));
         $live = [];
         foreach ($this->containers->containers() as $c) {
             $live[$c['name']] = $c;
@@ -205,46 +210,13 @@ final class RestoreJob
             $this->containers->stop($name, 60);
         }
 
-        // Move current data aside so the restore is exact and can be rolled back.
-        // Each step is written to the journal first, so a killed job can be undone later.
-        $moved = [];
-        $created = [];
         try {
-            foreach ($paths as $path) {
-                if (!file_exists($path) && !is_link($path)) {
-                    $created[] = $path;
-                    $this->journal->restoring($name, $wasRunning, $moved, $created);
-                    continue;
-                }
-                $aside = self::asideName($path, $stamp);
-                $moved[$path] = $aside;
-                $this->journal->restoring($name, $wasRunning, $moved, $created);
-                if (!@rename($path, $aside)) {
-                    unset($moved[$path]);
-                    throw new RuntimeException("Could not move the current $path out of the way.");
-                }
-            }
-            $restic->restore((string) $item['snapshot'], '/', [], false, fn (array $p) => $this->state->progress($p));
+            $notes = $this->replacePaths($restic, $item, $name, $wasRunning, $keepPrevious, $stamp);
         } catch (Throwable $e) {
-            $failures = Journal::rollback($moved, $created);
-            $this->journal->restored($name);
             if ($wasRunning) {
                 $this->safeStart($name);
             }
-            throw new RuntimeException($e->getMessage() . ' ' . ($failures === [] ? 'The previous data was put back.' : implode(' ', $failures)));
-        }
-        $this->journal->restored($name);
-
-        $notes = [];
-        $excluded = (array) ($item['excludes'] ?? []) !== [] || !empty($item['partial']);
-        if ($moved !== [] && ($keepPrevious || $excluded)) {
-            // Anything excluded from the backup exists only in the previous copy, so that copy is never deleted.
-            $notes[] = ($excluded && !$keepPrevious ? 'This backup leaves some files out, so the previous data was kept' : 'The previous data was kept')
-                . ' next to it, ending in .lifeboat-previous-' . $stamp . '.';
-        } else {
-            foreach ($moved as $aside) {
-                Files::removeTree($aside);
-            }
+            throw $e;
         }
 
         if (!$exists) {
@@ -275,6 +247,150 @@ final class RestoreJob
             $this->journal->started($name);
         }
         return implode(' ', $notes);
+    }
+
+    /**
+     * Replaces an item's paths with the backed-up copy. The current data is moved
+     * aside first, so the result is exact and a failure can be undone.
+     * Each step is written to the journal before it happens, so a killed job can be undone later.
+     *
+     * @param array<string,mixed> $item
+     * @param string              $key  the journal entry: a container name or an item id
+     * @return list<string> notes for the user
+     */
+    private function replacePaths(Restic $restic, array $item, string $key, bool $wasRunning, bool $keepPrevious, string $stamp, bool $sparse = false): array
+    {
+        $paths = self::topLevel(array_values((array) $item['paths']));
+        foreach ($paths as $path) {
+            // Without its disk, a path under /mnt is in memory: restoring there would fill it.
+            if (preg_match('#^(' . preg_quote($this->paths->mountRoot, '#') . '/[^/]+)/#', $path, $m) === 1 && !is_dir($m[1])) {
+                throw new RuntimeException("{$m[1]} is not available on this server. Start the array, or create that pool, then restore again.");
+            }
+        }
+        $moved = [];
+        $created = [];
+        try {
+            foreach ($paths as $path) {
+                if (!file_exists($path) && !is_link($path)) {
+                    $created[] = $path;
+                    $this->journal->restoring($key, $wasRunning, $moved, $created);
+                    continue;
+                }
+                $aside = self::asideName($path, $stamp);
+                $moved[$path] = $aside;
+                $this->journal->restoring($key, $wasRunning, $moved, $created);
+                if (!@rename($path, $aside)) {
+                    unset($moved[$path]);
+                    throw new RuntimeException("Could not move the current $path out of the way.");
+                }
+            }
+            $restic->restore((string) $item['snapshot'], '/', [], false, fn (array $p) => $this->state->progress($p), $sparse);
+        } catch (Throwable $e) {
+            $failures = Journal::rollback($moved, $created);
+            $this->journal->restored($key);
+            throw new RuntimeException($e->getMessage() . ' ' . ($failures === [] ? 'The previous data was put back.' : implode(' ', $failures)));
+        }
+        $this->journal->restored($key);
+
+        $excluded = (array) ($item['excludes'] ?? []) !== [] || !empty($item['partial']);
+        if ($moved !== [] && ($keepPrevious || $excluded)) {
+            // Anything excluded from the backup exists only in the previous copy, so that copy is never deleted.
+            return [($excluded && !$keepPrevious ? 'This backup leaves some files out, so the previous data was kept' : 'The previous data was kept')
+                . ' next to it, ending in .lifeboat-previous-' . $stamp . '.'];
+        }
+        foreach ($moved as $aside) {
+            Files::removeTree($aside);
+        }
+        return [];
+    }
+
+    /**
+     * @param array<string,mixed> $item
+     */
+    private function restoreFolder(Restic $restic, array $item, bool $keepPrevious, string $stamp): string
+    {
+        return implode(' ', $this->replacePaths($restic, $item, (string) $item['id'], false, $keepPrevious, $stamp));
+    }
+
+    /**
+     * Puts a virtual machine's disks back. A running machine is shut down first:
+     * its disks are about to be replaced, so nothing it is doing can be kept.
+     *
+     * @param array<string,mixed> $item
+     */
+    private function restoreVm(Restic $restic, array $item, bool $keepPrevious, string $stamp, string $stage): string
+    {
+        $name = (string) $item['name'];
+        $key = (string) $item['id'];
+        $saved = (array) ($item['vm'] ?? []);
+        $defined = in_array($name, $this->vms->defined(), true);
+        $wasRunning = $defined && $this->vms->running($name);
+        // A machine registered earlier in this restore is new here, whatever the list says now.
+        $fresh = !$defined || in_array($name, $this->registered, true);
+        try {
+            if ($wasRunning) {
+                // Journalled before the machine is touched, so a killed restore starts it again.
+                $this->journal->restoring($key, true, [], []);
+                $this->state->log("Shutting down $name");
+                $this->vms->stop($name, 120);
+            }
+            $notes = $this->replacePaths($restic, $item, $key, $wasRunning, $keepPrevious, $stamp, true);
+        } catch (Throwable $e) {
+            $this->journal->restored($key);
+            if ($wasRunning) {
+                $this->safeStartVm($name);
+            }
+            throw $e;
+        }
+
+        if (!$defined) {
+            $xml = (string) ($saved['xml'] ?? '');
+            if ($xml === '') {
+                $notes[] = 'The disks are back, but the machine\'s settings were not in the backup. Add it again from the VMs tab and point it at these disks.';
+                return implode(' ', $notes);
+            }
+            Files::ensureDir($stage);
+            $file = $stage . '/vm-' . bin2hex(random_bytes(4)) . '.xml';
+            Files::writeAtomic($file, $xml);
+            $this->vms->define($file);
+            $this->state->log("Registered virtual machine $name");
+            $notes[] = 'The virtual machine was registered again.';
+        }
+        if ($fresh) {
+            if (!empty($saved['autostart'])) {
+                try {
+                    $this->vms->setAutostart($name, true);
+                } catch (Throwable $e) {
+                    $this->state->log("$name: {$e->getMessage()}");
+                }
+            }
+            if (!empty($saved['running']) && !$this->safeStartVm($name)) {
+                $notes[] = 'It could not be started; see the details.';
+            }
+            return implode(' ', $notes);
+        }
+
+        $current = array_column(array_filter($this->vms->disks($name), static fn (array $d): bool => $d['file']), 'source');
+        $missing = array_diff(array_values(array_map('strval', (array) ($saved['disks'] ?? []))), $current);
+        if ($missing !== []) {
+            $notes[] = 'This machine now uses different disk files. The restored disks are at ' . implode(', ', $missing) . '.';
+        }
+        if ($wasRunning && !$this->safeStartVm($name)) {
+            $notes[] = 'It could not be started again; see the details.';
+        }
+        return implode(' ', $notes);
+    }
+
+    private function safeStartVm(string $name): bool
+    {
+        try {
+            $this->state->log("Starting $name");
+            $this->vms->start($name);
+            return true;
+        } catch (Throwable $e) {
+            $this->state->log("$name could not be started: {$e->getMessage()}");
+            return false;
+        }
     }
 
     /**
@@ -394,12 +510,13 @@ final class RestoreJob
                 }
             }
             $this->vms->define($xml);
+            $this->registered[] = $name;
             $added[] = $name;
             $this->state->log("Registered virtual machine $name");
         }
         $notes = [];
         if ($added !== []) {
-            $notes[] = 'Registered: ' . implode(', ', $added) . '. Their virtual disks are not part of the backup.';
+            $notes[] = 'Registered: ' . implode(', ', $added) . '. Disks come back only for machines that were backed up themselves.';
         }
         if ($skipped !== []) {
             $notes[] = 'Already present, left unchanged: ' . implode(', ', $skipped) . '.';

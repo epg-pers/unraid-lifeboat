@@ -38,8 +38,10 @@ final class TestEnv
             pluginDir: $plugin,
             scratchDir: $this->root . '/scratch',
             autostartFile: $this->root . '/docker/unraid-autostart',
+            mountRoot: $this->root . '/mnt',
+            resolvConf: $this->root . '/resolv.conf',
         );
-        foreach ([$this->paths->configDir, $this->paths->templatesDir, $this->paths->libvirtDir . '/nvram', $this->root . '/docker', $this->root . '/appdata'] as $dir) {
+        foreach ([$this->paths->configDir, $this->paths->templatesDir, $this->paths->libvirtDir . '/nvram', $this->root . '/docker', $this->root . '/appdata', $this->root . '/mnt/user/domains'] as $dir) {
             Files::ensureDir($dir, 0755);
         }
         $this->containers = new FakeContainers();
@@ -78,6 +80,22 @@ final class TestEnv
         $this->containers->add($name, [$dir], $running);
         file_put_contents($this->paths->templatesDir . "/my-$name.xml", "<Container><Name>$name</Name></Container>");
         return $dir;
+    }
+
+    /**
+     * Creates a virtual machine with one disk image and a UEFI settings file.
+     *
+     * @return array{disk:string,nvram:string}
+     */
+    public function machine(string $name, string $content, bool $running = true, bool $agent = true): array
+    {
+        $disk = $this->root . "/mnt/user/domains/$name/vdisk1.img";
+        Files::ensureDir(dirname($disk), 0755);
+        file_put_contents($disk, $content);
+        $nvram = $this->paths->libvirtDir . "/nvram/$name-VARS.fd";
+        file_put_contents($nvram, "nvram of $name");
+        $this->vms->add($name, ['hdc' => $disk], $running, $nvram, $agent);
+        return ['disk' => $disk, 'nvram' => $nvram];
     }
 
     /**

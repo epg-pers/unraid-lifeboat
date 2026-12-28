@@ -16,6 +16,9 @@ final class Config
     public const VERSION = 1;
     public const MIN_PASSWORD_LENGTH = 12;
     public const CONTAINER_NAME = '/^[A-Za-z0-9][A-Za-z0-9_.-]*$/';
+    /** Virtual machine names may hold spaces. Commas are refused because they separate backup tags. */
+    public const VM_NAME = '/^[A-Za-z0-9][A-Za-z0-9 _.+()-]{0,63}$/';
+    public const FOLDER_ID = '/^[a-z0-9-]{1,40}$/';
 
     public function __construct(private readonly Paths $paths, private readonly Providers $providers)
     {
@@ -131,12 +134,16 @@ final class Config
         foreach ((array) ($config['items'] ?? []) as $itemId => $item) {
             $itemId = (string) $itemId;
             $item = (array) $item;
-            if (preg_match('/^(flash|vms|container:[A-Za-z0-9][A-Za-z0-9_.-]*)$/', $itemId) !== 1) {
-                throw new InvalidArgumentException("Unknown item: $itemId");
-            }
+            $type = self::itemType($itemId);
             $paths = [];
             foreach ((array) ($item['paths'] ?? []) as $path) {
-                $paths[] = self::cleanPath((string) $path);
+                $paths[] = $type === 'folder' ? self::cleanFolder((string) $path, $this->paths->mountRoot) : self::cleanPath((string) $path);
+            }
+            if ($type === 'folder' && count($paths) !== 1) {
+                throw new InvalidArgumentException('Each extra folder needs exactly one path.');
+            }
+            if ($type === 'vm') {
+                $paths = []; // worked out from the machine at backup time
             }
             $excludes = [];
             foreach ((array) ($item['excludes'] ?? []) as $pattern) {
@@ -152,6 +159,10 @@ final class Config
                 'paths' => array_values(array_unique($paths)),
                 'excludes' => array_values(array_unique($excludes)),
             ];
+            if ($type === 'folder') {
+                $name = trim((string) preg_replace('/[\x00-\x1f]/', '', (string) ($item['name'] ?? '')));
+                $clean['items'][$itemId]['name'] = $name !== '' ? mb_substr($name, 0, 60) : basename($paths[0]);
+            }
         }
 
         $s = array_merge($d['schedule'], (array) ($config['schedule'] ?? []));
@@ -249,6 +260,39 @@ final class Config
             }
         }
         return $incoming;
+    }
+
+    /**
+     * The kind of thing an item id names. Throws for anything that is not a valid id.
+     */
+    public static function itemType(string $itemId): string
+    {
+        [$type, $rest] = array_pad(explode(':', $itemId, 2), 2, null);
+        $ok = match ($type) {
+            'flash', 'vms' => $rest === null,
+            'container' => $rest !== null && preg_match(self::CONTAINER_NAME, $rest) === 1,
+            'vm' => $rest !== null && preg_match(self::VM_NAME, $rest) === 1,
+            'folder' => $rest !== null && preg_match(self::FOLDER_ID, $rest) === 1,
+            default => false,
+        };
+        if (!$ok) {
+            throw new InvalidArgumentException("Unknown item: $itemId");
+        }
+        return $type;
+    }
+
+    /**
+     * An extra folder must sit inside a share or pool: nothing at the top of /mnt, and nothing outside it.
+     *
+     * @param string $root where shares and pools are mounted
+     */
+    public static function cleanFolder(string $path, string $root = '/mnt'): string
+    {
+        $path = self::cleanPath($path);
+        if (preg_match('#^' . preg_quote($root, '#') . '/[^/]+/[^/]+#', $path) !== 1) {
+            throw new InvalidArgumentException("$path cannot be backed up as an extra folder. Choose a folder inside a share, such as $root/user/documents.");
+        }
+        return $path;
     }
 
     public static function cleanPath(string $path): string

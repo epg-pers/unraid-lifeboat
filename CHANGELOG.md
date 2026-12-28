@@ -4,6 +4,25 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/). Ver
 
 ## [Unreleased]
 
+## [2026.12.28a]
+
+### Added
+
+- Backup and restore of virtual machine disks. A running machine is copied from a temporary
+  snapshot and is never stopped; the snapshot is merged back afterwards, also after a cancelled or
+  killed backup or a reboot. Each machine is opt-in.
+- Extra folders: any folder inside a share or pool can be added to the backup with a folder picker.
+- Restore of a virtual machine that no longer exists: its disks are written back, the machine is
+  registered and started.
+
+### Fixed
+
+- A backup no longer stops the container that provides the server's DNS. Stopping it left the
+  backup unable to reach its storage while the container stayed down. If stopping any container
+  makes the storage unreachable, it is now started again at once and copied while running.
+- A restore refuses to write under `/mnt/<disk>` when that disk or pool is not mounted, instead of
+  filling memory.
+
 ## [2026.12.28]
 
 ### Added
