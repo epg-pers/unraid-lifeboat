@@ -6,6 +6,12 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/). Ver
 
 ## [2026.12.28h]
 
+### Fixed
+
+- Checking for updates from the web page always reported no answer, so the update banner never
+  appeared on its own. Details of the web request were being passed on to Unraid's plugin tool,
+  which then printed nothing. Commands Lifeboat runs no longer receive them.
+
 ### Added
 
 - The list of things to back up shows the size of each folder: a container's folders when its

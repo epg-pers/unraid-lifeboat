@@ -15,6 +15,7 @@
 
 <CHANGES>
 ### &version;
+- Fixed: Check for updates from the web page always said there was no answer.
 - The size of each folder is shown when choosing what to back up.
 
 ### 2026.12.28g

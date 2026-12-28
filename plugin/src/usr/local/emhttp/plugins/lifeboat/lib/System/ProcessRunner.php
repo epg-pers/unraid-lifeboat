@@ -29,10 +29,27 @@ final class ProcessRunner implements Runner
         $this->shouldStop = $shouldStop;
     }
 
+    /**
+     * The environment without what the web server adds to describe the request being answered.
+     *
+     * Inside the web UI, PHP reports the request (REQUEST_METHOD, HTTP_HOST, ...) as environment
+     * variables. Handed on to a command they do harm: Unraid's plugin tool prints nothing when it
+     * sees REQUEST_METHOD, and HTTP_PROXY, which a browser can set with a Proxy header, would
+     * redirect a download.
+     *
+     * @param array<string,string> $env
+     * @return array<string,string>
+     */
+    public static function ownEnvironment(array $env): array
+    {
+        $request = '/^(HTTP_|REQUEST_|CONTENT_|SERVER_|REMOTE_|SCRIPT_|DOCUMENT_|REDIRECT_|FCGI_|PATH_INFO$|PATH_TRANSLATED$|QUERY_STRING$|GATEWAY_INTERFACE$|PHP_SELF$|HTTPS$|ORIG_)/';
+        return array_filter($env, static fn (string $name): bool => preg_match($request, $name) !== 1, ARRAY_FILTER_USE_KEY);
+    }
+
     public function run(array $argv, array $env = [], ?string $stdin = null, ?callable $onLine = null, int $timeout = 0): ProcResult
     {
         $spec = [0 => ['pipe', 'r'], 1 => ['pipe', 'w'], 2 => ['pipe', 'w']];
-        $fullEnv = array_merge(getenv(), $env);
+        $fullEnv = array_merge(self::ownEnvironment(getenv()), $env);
         $proc = proc_open($argv, $spec, $pipes, null, $fullEnv);
         if (!is_resource($proc)) {
             throw new RuntimeException('Could not start ' . $argv[0]);

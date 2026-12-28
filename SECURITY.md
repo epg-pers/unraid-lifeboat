@@ -19,6 +19,9 @@ Lifeboat runs as root on your server and holds the keys to your backups. This is
   from fixed text and a file name Lifeboat generates itself; and to
   join the backup engine to `docker load` when a saved image is restored, where every word is
   quoted and the only outside value is a snapshot id already checked to be hexadecimal.
+- **Commands do not see the web request.** The variables the web server sets to describe a
+  request, including `HTTP_PROXY` (which a browser can set with a `Proxy` header), are removed
+  from the environment of everything Lifeboat runs.
 - **Folder sizes are only measured for folders the server itself offers:** those a container
   uses, those already chosen in the settings, and folders inside a share or pool that the folder
   chooser would accept. Any other path sent by the browser is ignored.
