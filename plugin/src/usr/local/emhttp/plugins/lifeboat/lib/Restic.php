@@ -146,6 +146,13 @@ final class Restic
                 ]);
             }
         });
+        // Depending on the version, per-file errors arrive on either stream.
+        foreach (explode("\n", $result->stderr) as $line) {
+            $msg = $line !== '' && $line[0] === '{' ? json_decode($line, true) : null;
+            if (is_array($msg) && ($msg['message_type'] ?? '') === 'error') {
+                $errors[] = trim(($msg['item'] ?? '') . ': ' . ($msg['error']['message'] ?? 'error'), ': ');
+            }
+        }
         // Exit code 3: the snapshot was saved but some files could not be read.
         if (!in_array($result->code, [0, 3], true) || $summary === null || empty($summary['snapshot_id'])) {
             throw new ResticException(self::explain($result, $errors));

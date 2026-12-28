@@ -47,7 +47,10 @@ final class ScheduleTest extends TestCase
 
     public function testNoJobsBeforeSetupOrWhenDisabled(): void
     {
-        self::assertStringNotContainsString('lifeboat-worker', $this->env->app->schedule->cron($this->config([], false)));
+        $before = $this->env->app->schedule->cron($this->config([], false));
+        self::assertStringNotContainsString('backup', $before);
+        self::assertStringNotContainsString('watchdog', $before);
+        self::assertStringContainsString('recover', $before, 'a first restore on a new server can be interrupted too');
         $disabled = $this->env->app->schedule->cron($this->config(['enabled' => false]));
         self::assertStringNotContainsString('backup --trigger', $disabled);
         self::assertStringContainsString('watchdog', $disabled);

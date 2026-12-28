@@ -50,6 +50,7 @@ final class ProcessRunner implements Runner
         $cancelled = false;
         $cancelledAt = 0.0;
         $killed = false;
+        $interrupted = 0;
         $timedOut = false;
         $deadline = $timeout > 0 ? microtime(true) + $timeout : null;
         $open = [1 => $pipes[1], 2 => $pipes[2]];
@@ -58,7 +59,13 @@ final class ProcessRunner implements Runner
             $write = null;
             $except = null;
             if (@stream_select($read, $write, $except, 1) === false) {
-                break;
+                // A signal interrupts the wait; that is not the end of the output.
+                if (++$interrupted > 100) {
+                    break;
+                }
+                $read = [];
+            } else {
+                $interrupted = 0;
             }
             foreach ($read as $stream) {
                 $chunk = (string) fread($stream, 65536);

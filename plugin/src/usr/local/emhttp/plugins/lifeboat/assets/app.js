@@ -9,7 +9,7 @@
   const CSRF = root.dataset.csrf || '';
   const API = root.dataset.api || '/plugins/lifeboat/api.php';
   const WEEKDAYS = ['Sunday', 'Monday', 'Tuesday', 'Wednesday', 'Thursday', 'Friday', 'Saturday'];
-  const S = { boot: null, tab: 'dashboard', mode: 'main', wizard: null, restore: null, settings: null, stats: {}, statsPending: {}, kit: null, showLog: false, polling: null, loadError: '' };
+  const S = { boot: null, tab: 'dashboard', mode: 'main', wizard: null, restore: null, settings: null, stats: {}, statsPending: {}, statsRound: 0, screen: '', kit: null, showLog: false, polling: null, loadError: '' };
 
   // ---------- plumbing ----------
 
@@ -171,6 +171,8 @@
           S.polling = null;
           if (wasRunning) {
             S.stats = {};
+            S.statsPending = {};
+            S.statsRound++;
             if (S.restore && !S.restore.disaster) S.restore = null;
             await load();
             return;
@@ -196,8 +198,11 @@
 
   function render() {
     // The page is rebuilt on every change, so remember which control had the keyboard.
-    const before = Array.prototype.indexOf.call(root.querySelectorAll(FOCUSABLE), document.activeElement);
+    // Only when the same screen is being redrawn: on a new screen the same position is an unrelated control.
+    const screen = [S.mode, S.tab, S.wizard ? S.wizard.step : '', S.settings ? S.settings.destinations.length : ''].join('/');
+    const before = screen === S.screen ? Array.prototype.indexOf.call(root.querySelectorAll(FOCUSABLE), document.activeElement) : -1;
     const tag = before === -1 ? '' : document.activeElement.tagName;
+    S.screen = screen;
     draw();
     if (before !== -1) {
       const again = root.querySelectorAll(FOCUSABLE)[before];
@@ -387,6 +392,7 @@
       body = [el('h3', { text: 'Where should backups go?' }), providerPicker(w.dest, function () { w.test = null; render(); }),
         // Editing any detail means the earlier test no longer says anything about what will be saved.
         el('div', { oninput: function () {
+          w.edits = (w.edits || 0) + 1; // a test still in flight no longer counts either
           if (!w.test) return;
           w.test = null;
           const status = root.querySelector('.lb-test-status');
@@ -395,8 +401,11 @@
         w.dest.provider ? el('div', { class: 'lb-row' },
           button('Test connection', async function () {
             w.test = null;
-            w.test = await api('testDestination', { destination: w.dest }).catch(function (e) { return { ok: false, message: e.message }; });
+            const edits = w.edits || 0;
+            const result = await api('testDestination', { destination: w.dest }).catch(function (e) { return { ok: false, message: e.message }; });
+            w.test = (w.edits || 0) === edits ? result : null;
             render();
+            if (!w.test) root.querySelector('.lb-test-status').textContent = 'Changed. Test the connection again.';
           }, 'secondary'),
           el('span', { class: 'lb-test-status ' + (w.test ? (w.test.ok ? 'lb-good' : 'lb-bad') : 'lb-help'), role: 'status', text: w.test ? w.test.message : '' })) : null,
         w.test && w.test.hasBackups ? el('div', { class: 'lb-banner lb-banner-warn',
@@ -503,9 +512,12 @@
       const cost = el('p', { class: 'lb-help', text: stats && !stats.error
         ? (stats.monthlyUsd === null ? '' : 'About $' + stats.monthlyUsd.toFixed(2) + ' a month at list price. Check your provider for the current rate.') : '' });
       if (!stats && !S.statsPending[d.id]) {
+        const asked = S.statsRound;
         S.statsPending[d.id] = true;
-        api('stats', { destinationId: d.id }).then(function (data) { S.stats[d.id] = data; }, function (e) { S.stats[d.id] = { error: e.message }; })
-          .then(function () {
+        api('stats', { destinationId: d.id }).then(function (data) { return data; }, function (e) { return { error: e.message }; })
+          .then(function (answer) {
+            if (S.statsRound !== asked) return; // a job finished meanwhile: this size is out of date
+            S.stats[d.id] = answer;
             delete S.statsPending[d.id];
             if (S.tab === 'dashboard' && S.mode === 'main' && !(S.boot.job && S.boot.job.status === 'running')) render(); });
       }
@@ -729,6 +741,8 @@
       S.boot.nextBackup = result.nextBackup;
       S.settings = null;
       S.stats = {};
+      S.statsPending = {};
+      S.statsRound++;
       toast('Settings saved.', 'good');
       render();
     }, 'primary');

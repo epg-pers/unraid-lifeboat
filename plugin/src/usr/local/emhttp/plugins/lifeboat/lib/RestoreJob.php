@@ -236,7 +236,7 @@ final class RestoreJob
         $this->journal->restored($name);
 
         $notes = [];
-        $excluded = (array) ($item['excludes'] ?? []) !== [];
+        $excluded = (array) ($item['excludes'] ?? []) !== [] || !empty($item['partial']);
         if ($moved !== [] && ($keepPrevious || $excluded)) {
             // Anything excluded from the backup exists only in the previous copy, so that copy is never deleted.
             $notes[] = ($excluded && !$keepPrevious ? 'This backup leaves some files out, so the previous data was kept' : 'The previous data was kept')

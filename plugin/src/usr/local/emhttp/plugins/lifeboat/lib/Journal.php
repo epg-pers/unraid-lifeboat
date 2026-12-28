@@ -61,34 +61,59 @@ final class Journal
         return $data['stopped'] === [] && $data['restores'] === [];
     }
 
+    /** How many passes keep trying before giving up on a container that will not start. */
+    private const MAX_TRIES = 12;
+
     /**
      * Undoes whatever an interrupted job left behind.
      * Only call while holding the job lock.
      *
-     * @return list<string> one line per action, for the notification
+     * Anything that cannot be undone yet (the array is not mounted, Docker is
+     * down) stays in the journal for the next pass.
+     *
+     * @return list<string> one line per outcome worth telling the user about
      */
     public function recover(ContainerHost $containers): array
     {
         $data = $this->read();
         $report = [];
         foreach ($data['restores'] as $name => $entry) {
-            $failures = self::rollback((array) $entry['moved'], array_values((array) $entry['created']));
+            $moved = (array) $entry['moved'];
+            $reachable = true;
+            foreach (array_keys($moved) as $path) {
+                $reachable = $reachable && is_dir(dirname((string) $path));
+            }
+            if (!$reachable) {
+                continue; // the disk is not mounted: try again later rather than claim success
+            }
+            $failures = self::rollback($moved, array_values((array) $entry['created']));
             $report[] = $failures === []
                 ? "The restore of $name was interrupted; its previous data was put back."
                 : "The restore of $name was interrupted and could not be fully undone: " . implode(' ', $failures);
+            unset($data['restores'][$name]);
             if (!empty($entry['wasRunning'])) {
-                $data['stopped'][$name] = time();
+                $data['stopped'][$name] = $data['stopped'][$name] ?? time();
             }
         }
+        $tries = (array) ($data['tries'] ?? []);
         foreach (array_keys($data['stopped']) as $name) {
+            if (isset($data['restores'][$name])) {
+                continue; // its data is not back yet
+            }
             try {
                 $containers->start((string) $name);
                 $report[] = "$name was left stopped by an interrupted job and has been started.";
+                unset($data['stopped'][$name], $tries[$name]);
             } catch (Throwable $e) {
-                $report[] = "$name was left stopped by an interrupted job and could not be started: " . $e->getMessage();
+                $tries[$name] = (int) ($tries[$name] ?? 0) + 1;
+                if ($tries[$name] >= self::MAX_TRIES) {
+                    $report[] = "$name was left stopped by an interrupted job and could not be started: " . $e->getMessage();
+                    unset($data['stopped'][$name], $tries[$name]);
+                }
             }
         }
-        @unlink($this->file());
+        $data['tries'] = $tries;
+        $this->write($data);
         return $report;
     }
 
@@ -118,16 +143,16 @@ final class Journal
     }
 
     /**
-     * @return array{stopped:array<string,int>,restores:array<string,array<string,mixed>>}
+     * @return array{stopped:array<string,int>,restores:array<string,array<string,mixed>>,tries:array<string,int>}
      */
     private function read(): array
     {
         $data = Files::readJson($this->file()) ?? [];
-        return ['stopped' => (array) ($data['stopped'] ?? []), 'restores' => (array) ($data['restores'] ?? [])];
+        return ['stopped' => (array) ($data['stopped'] ?? []), 'restores' => (array) ($data['restores'] ?? []), 'tries' => (array) ($data['tries'] ?? [])];
     }
 
     /**
-     * @param array{stopped:array<string,int>,restores:array<string,array<string,mixed>>} $data
+     * @param array{stopped:array<string,int>,restores:array<string,array<string,mixed>>,tries?:array<string,int>} $data
      */
     private function write(array $data): void
     {

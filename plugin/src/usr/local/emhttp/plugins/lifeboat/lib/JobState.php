@@ -109,7 +109,7 @@ final class JobState
             if (time() - (int) $state['starting'] > 30) {
                 $state['status'] = 'failed';
                 $state['step'] = 'The job did not start. Check the Unraid system log.';
-                $state['finished'] = time();
+                $state['finished'] = (int) $state['starting'] + 30;
             }
             return $state;
         }

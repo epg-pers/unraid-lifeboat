@@ -373,8 +373,16 @@ final class BackupRestoreTest extends TestCase
         file_put_contents($dir . '/f', 'current');
         $this->env->containers->calls = [];
 
+        $journal = [];
+        $this->env->runner->onRun = function (array $argv) use (&$journal): void {
+            if (in_array('restore', $argv, true)) {
+                $journal = Files::readJson($this->env->paths->stateDir . '/journal.json') ?? [];
+            }
+        };
         $this->env->runner->failOn = 'restore';
         $result = $this->restore($config, ['items' => ['container:safe']]);
+        self::assertSame([$dir], array_keys($journal['restores']['safe']['moved'] ?? []), 'the move is in the journal before data is written');
+        self::assertArrayHasKey('safe', $journal['stopped'] ?? []);
         self::assertSame('failed', $result['status']);
         self::assertStringContainsString('previous data was put back', $result['items'][0]['message']);
         self::assertSame(['f' => 'current'], TestEnv::snapshot($dir));
@@ -417,10 +425,13 @@ final class BackupRestoreTest extends TestCase
         $dir = $this->env->container('busy', ['f' => str_repeat('x', 100000)]);
         $config = $this->env->config(['container:busy' => ['enabled' => true, 'mode' => 'stop', 'paths' => [$dir]]]);
         // The user presses Cancel while the container is stopped for its copy.
-        $this->env->containers->onStop = function (string $name): void {
+        $journalled = false;
+        $this->env->containers->onStop = function (string $name) use (&$journalled): void {
+            $journalled = !(new Journal($this->env->paths))->isEmpty();
             touch($this->env->paths->cancelFile());
         };
         $run = $this->backup($config);
+        self::assertTrue($journalled, 'the stop is written down before it happens, so a killed job can be undone');
         self::assertSame('cancelled', $run['status']);
         self::assertStringContainsString('started again', $run['message']);
         self::assertSame(['stop busy', 'start busy'], $this->env->containers->calls);
@@ -466,5 +477,37 @@ final class BackupRestoreTest extends TestCase
         $run = $this->backup($this->env->config([]));
         self::assertSame('failed', $run['status']);
         self::assertSame('Nothing is selected to back up.', $run['message']);
+    }
+
+    public function testNothingIsRemovedWhileAnItemKeepsFailing(): void
+    {
+        $dir = $this->env->container('pool', ['f' => 'only good copy']);
+        $config = $this->env->config(['flash' => ['enabled' => true], 'container:pool' => ['enabled' => true, 'mode' => 'live', 'paths' => [$dir]]]);
+        $config['retention'] = ['daily' => 1, 'weekly' => 0, 'monthly' => 0];
+        $good = $this->backup($config);
+        // The disk holding the container's data disappears; settings still back up every night.
+        rename($dir, $dir . '-gone');
+        for ($i = 0; $i < 2; $i++) {
+            self::assertSame('warning', $this->backup($config)['status']);
+        }
+        $ids = array_column($this->restic($config)->snapshots([Restic::itemTag('container:pool')]), 'id');
+        self::assertContains($good['items'][1]['snapshots']['local'], $ids, 'the last good copy must survive');
+        $this->assertEveryListedRunIsComplete($config);
+    }
+
+    public function testAPartlyReadBackupNeverCostsThePreviousCopy(): void
+    {
+        $dir = $this->env->container('part', ['f' => 'x']);
+        $config = $this->env->config(['container:part' => ['enabled' => true, 'mode' => 'live', 'paths' => [$dir]]]);
+        $this->backup($config);
+        $restic = $this->restic($config);
+        $manifests = $restic->snapshots([Restic::TAG, Restic::itemTag(Manifest::ITEM_ID)]);
+        $manifest = Manifest::parse($restic->dump(end($manifests)['id'], '/' . Manifest::FILENAME));
+        $manifest['items'][0]['partial'] = true; // as recorded when some files could not be read
+        $state = new JobState($this->env->paths, 'restore', 'r');
+        $job = new RestoreJob($this->env->paths, $this->env->containers, $this->env->vms, $state, static fn (): bool => false);
+        $result = $job->run($restic, $manifest, ['items' => ['container:part'], 'keepPrevious' => false], 'r');
+        self::assertSame('success', $result['status'], $result['message']);
+        self::assertCount(1, glob($dir . '.lifeboat-previous-*') ?: []);
     }
 }

@@ -52,6 +52,8 @@ and plans from it, so a container can be rebuilt on a server that has never seen
 - A restore only replaces folders the backup actually contains, and never deletes the previous
   copy when the backup left files out.
 - Retention works on whole runs: a backup that is still listed always has every one of its items.
+- Old backups are only removed after a run in which everything was saved. While an item keeps
+  failing, the runs holding its last good copy are kept.
 - Restoring settings never overwrites Lifeboat's own configuration unless it is a disaster restore.
 - The encryption password cannot be changed once set: existing backups could not be read.
 - Secrets are never sent to the browser. The UI sends blanks, and the server keeps the stored value.
@@ -89,6 +91,9 @@ only with a figure read from the provider's own pricing page, with the date and 
 - Restic keeps the very first run until the retention policy's history is full.
 - The monthly test restore only restores an item smaller than 512 MB, because the scratch space is
   in memory. If every item is larger, a 2% sample of the stored data is read back and verified instead.
+- The journal is held in memory. After a power cut during a restore, the half-restored folder is
+  not rolled back automatically; the previous data is beside it, in a folder ending
+  `.lifeboat-previous-<time>`.
 - Two servers must not share one folder or bucket prefix: their runs would be pruned together.
 - A folder shared by two containers is backed up under both; deduplication makes the second copy free.
 - "Keep running" backups of databases can capture a file mid-write. "Stop while copying" is the default.

@@ -75,14 +75,28 @@ class Api:
             raise SystemExit(f"{action} failed: {reply['error']}")
         return reply["data"]
 
-    def wait(self, what, limit=900):
+    def until_stopped(self, limit=300):
+        """Waits until the running job has stopped the test container; returns the worker's pid."""
+        deadline = time.time() + limit
+        while time.time() < deadline:
+            job = self.call("job")["job"]
+            if job and job["status"] != "running":
+                raise SystemExit(f"the job ended before it could be interrupted: {job['step']}")
+            if job and any(f"Stopping {NAME}" in line for line in job["log"]):
+                # The log line comes first; wait until Docker has really stopped it.
+                if ssh(f"docker inspect -f '{{{{.State.Running}}}}' {NAME}") == "false":
+                    return job["pid"]
+            time.sleep(0.5)
+        raise SystemExit("the container was never stopped")
+
+    def wait(self, what, limit=900, expect="success"):
         deadline = time.time() + limit
         job = None
         while time.time() < deadline:
             job = self.call("job")["job"]
             if job and job["status"] != "running":
                 print(f"  {what}: {job['status']} - {job['step']}")
-                if job["status"] not in ("success",):
+                if job["status"] != expect:
                     print("\n".join(job["log"][-25:]))
                     raise SystemExit(f"{what} did not succeed")
                 return job
@@ -120,12 +134,13 @@ docker start {NAME} >/dev/null
         item = next(i for i in boot["items"] if i["id"] == f"container:{NAME}")
         assert item["dataPaths"] == [DATA], item
         print("  test:", api.call("testDestination", {"destination": DEST})["message"])
-        api.call("saveConfig", {"config": {
+        config = {
             "setupComplete": True, "password": PASSWORD, "destinations": [DEST],
             "items": {"flash": {"enabled": True}, "vms": {"enabled": True},
                       f"container:{NAME}": {"enabled": True, "mode": "stop", "paths": [DATA]}},
             "schedule": {"enabled": False, "frequency": "daily", "time": "03:00", "weekday": 0},
-        }})
+        }
+        api.call("saveConfig", {"config": config})
 
         step("Back up")
         api.call("runBackup")
@@ -163,6 +178,31 @@ docker start {NAME} >/dev/null
         assert ssh(f"cat {DATA}.lifeboat-previous-*/db.txt") == "changed after backup"
         assert ssh(f"docker inspect -f '{{{{.State.Running}}}}' {NAME}") == "true"
         print("  previous copy kept beside the restored data")
+
+        step("Cancel a backup while the container is stopped")
+        config["password"] = ""  # blank keeps the stored password
+        config["limits"] = {"uploadKbps": 100, "stopTimeout": 60}  # slow enough to catch mid-copy
+        api.call("saveConfig", {"config": config})
+        ssh(f"head -c 4000000 /dev/urandom > {DATA}/nested/blob2.bin")
+        api.call("runBackup")
+        api.until_stopped()
+        api.call("cancel")
+        job = api.wait("cancelled backup", expect="cancelled", limit=120)
+        assert "started again" in job["step"], job["step"]
+        assert ssh(f"docker inspect -f '{{{{.State.Running}}}}' {NAME}") == "true", "container left stopped after cancel"
+        print("  container was started again")
+
+        step("Kill a backup outright, then let Lifeboat clean up")
+        ssh(f"head -c 4000000 /dev/urandom > {DATA}/nested/blob3.bin")
+        api.call("runBackup")
+        pid = api.until_stopped()
+        ssh(f"pkill -9 -P {pid}; kill -9 {pid}; sleep 1; test -f /var/lib/lifeboat/journal.json")
+        assert ssh(f"docker inspect -f '{{{{.State.Running}}}}' {NAME}") == "false"
+        ssh("/usr/local/emhttp/plugins/lifeboat/bin/lifeboat-worker recover")
+        assert ssh(f"docker inspect -f '{{{{.State.Running}}}}' {NAME}") == "true", "recovery did not start the container"
+        assert ssh("test -f /var/lib/lifeboat/journal.json && echo yes || echo no") == "no"
+        assert api.call("job")["job"]["status"] == "failed"
+        print("  the killed job was detected and the container started by the recovery pass")
         print("\nEND-TO-END TEST PASSED")
     finally:
         step("Clean up")

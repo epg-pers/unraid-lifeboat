@@ -36,24 +36,37 @@ final class Worker
         }
 
         Files::ensureDir($this->app->paths->stateDir);
+        if ($command === 'recover' && (new Journal($this->app->paths))->isEmpty()) {
+            return self::EXIT_OK; // nothing to do, so never compete with a backup for the lock
+        }
         $lock = fopen($this->app->paths->lockFile(), 'c');
-        if ($lock === false || !flock($lock, LOCK_EX | LOCK_NB)) {
+        $locked = $lock !== false && flock($lock, LOCK_EX | LOCK_NB);
+        // A scheduled backup waits out a recovery pass rather than skipping the night.
+        for ($i = 0; !$locked && $lock !== false && $command === 'backup' && ($options['trigger'] ?? '') === 'schedule' && $i < 120; $i++) {
+            sleep(1);
+            $locked = flock($lock, LOCK_EX | LOCK_NB);
+        }
+        if ($lock === false || !$locked) {
             if ($command === 'restore' && isset($options['request'])) {
                 @unlink($options['request']); // it holds the storage keys and the password
             }
             return self::EXIT_BUSY;
         }
-        // Holding the lock means no job is running, so anything in the journal was left by one that died.
-        $this->recover();
         if ($command === 'recover') {
+            $this->recover();
             flock($lock, LOCK_UN);
             fclose($lock);
             return self::EXIT_OK;
         }
-        @unlink($this->app->paths->cancelFile());
+        if (($options['trigger'] ?? '') === 'schedule') {
+            // A job started from the web UI clears this itself, so that an early Cancel is not lost.
+            @unlink($this->app->paths->cancelFile());
+        }
         $this->cancelOnSignal();
         $id = JobState::newId($command);
         $state = new JobState($this->app->paths, $command, $id);
+        // Holding the lock means no job is running, so anything in the journal was left by one that died.
+        $this->recover();
         try {
             $run = $command === 'backup'
                 ? $this->backup($state, $id, $options['trigger'] ?? 'manual')

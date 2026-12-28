@@ -216,6 +216,7 @@ final class Api
             'adoptConfig' => $adopt,
         ]);
         try {
+            $this->app->schedule->apply($this->app->config->load()); // makes sure the recovery pass is scheduled
             $this->spawn(['restore', '--request', $requestFile]);
         } catch (RuntimeException $e) {
             @unlink($requestFile);
@@ -245,7 +246,11 @@ final class Api
             'snapshots' => $stats['snapshots'],
             'monthlyUsd' => $pricing === null ? null : round(max(0, $gb - (float) ($pricing['freeGb'] ?? 0)) * (float) $pricing['storagePerGbMonthUsd'], 2),
         ];
-        Files::writeJson($cacheFile, $result);
+        $job = JobState::read($this->app->paths);
+        if ($job === null || $job['status'] !== 'running') {
+            // A size measured during a job is already out of date.
+            Files::writeJson($cacheFile, $result);
+        }
         return $result;
     }
 
@@ -355,6 +360,7 @@ final class Api
         }
         flock($lock, LOCK_UN);
         fclose($lock);
+        @unlink($this->app->paths->cancelFile());
         // Shown until the worker writes its own progress, so the UI never sees a gap.
         Files::writeJson($this->app->paths->jobFile(), ['id' => '', 'type' => $args[0], 'status' => 'running', 'starting' => time(),
             'started' => time(), 'finished' => null, 'pid' => 0, 'step' => 'Starting', 'itemIndex' => 0, 'itemCount' => 0,

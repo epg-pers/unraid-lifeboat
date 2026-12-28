@@ -101,7 +101,7 @@ final class Providers
                 throw new InvalidArgumentException($labels[$key] . ' may only contain letters, numbers, dots, dashes and underscores.');
             }
         }
-        if (isset($clean['endpoint']) && preg_match('#^https?://[A-Za-z0-9.-]+(:[0-9]{1,5})?(/[A-Za-z0-9._~/-]*)?$#', $clean['endpoint']) !== 1) {
+        if (isset($clean['endpoint']) && preg_match('#^https?://[A-Za-z0-9._-]+(:[0-9]{1,5})?(/[A-Za-z0-9._~/-]*)?$#', $clean['endpoint']) !== 1) {
             throw new InvalidArgumentException('The endpoint must be an address starting with http:// or https://');
         }
         if (isset($clean['path']) && !str_starts_with($clean['path'], '/')) {

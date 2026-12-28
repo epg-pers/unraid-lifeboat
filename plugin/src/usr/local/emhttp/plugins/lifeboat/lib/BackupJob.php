@@ -91,7 +91,8 @@ final class BackupJob
             $run['bytesAdded'] += $record['bytesAdded'];
             if ($record['status'] !== 'failed') {
                 // The manifest lists what was really saved, so a restore never touches anything else.
-                $manifestItems[] = array_merge($item['manifest'], ['paths' => $record['paths'], 'excludes' => $item['excludes'], 'snapshots' => $record['snapshots']]);
+                $manifestItems[] = array_merge($item['manifest'], ['paths' => $record['paths'], 'excludes' => $item['excludes'],
+                    'partial' => !empty($record['partial']), 'snapshots' => $record['snapshots']]);
             }
         }
 
@@ -123,9 +124,16 @@ final class BackupJob
             }
         }
 
+        // Retention works on whole runs. If something failed today, the older runs may hold
+        // its only good copy, so nothing is removed until a run completes in full.
+        $allSaved = array_filter($run['items'], static fn (array $i): bool => $i['status'] === 'failed') === [] && count($run['items']) === count($todo);
+        if (!$allSaved) {
+            $this->state->log('Old backups were kept because not everything could be backed up this time.');
+            return $this->finish($run, ...$this->verdict($run, count($todo)));
+        }
         $this->state->step('Removing old backups');
         foreach ($clients as $id => $client) {
-            if ($run['destinations'][$id]['manifest'] === '') {
+            if ($run['destinations'][$id]['manifest'] === '' || count(array_filter($run['items'], static fn (array $i): bool => !isset($i['snapshots'][$id]))) > 0) {
                 // Nothing is removed from a destination that is misbehaving.
                 continue;
             }
@@ -237,6 +245,7 @@ final class BackupJob
                     $record['bytesTotal'] = max($record['bytesTotal'], $result['bytesTotal']);
                     $record['files'] = max($record['files'], $result['files']);
                     if ($result['partial']) {
+                        $record['partial'] = true;
                         $notes[] = 'Some files could not be read: ' . implode('; ', array_slice($result['errors'], 0, 3));
                     }
                 } catch (Throwable $e) {

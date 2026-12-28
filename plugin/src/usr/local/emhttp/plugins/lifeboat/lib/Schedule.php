@@ -27,10 +27,11 @@ final class Schedule
             $day = $config['schedule']['frequency'] === 'weekly' ? (string) (int) $config['schedule']['weekday'] : '*';
             $lines[] = "$minute $hour * * $day $worker backup --trigger schedule >/dev/null 2>&1";
         }
+        // Starts containers and puts data back if a job was killed part way through.
+        // Needed before setup too: a first restore on a new server can be interrupted.
+        $lines[] = "*/5 * * * * $worker recover >/dev/null 2>&1";
         if (!empty($config['setupComplete'])) {
             $lines[] = "30 12 * * * $worker watchdog >/dev/null 2>&1";
-            // Starts containers and puts data back if a job was killed part way through.
-            $lines[] = "*/5 * * * * $worker recover >/dev/null 2>&1";
         }
         return implode("\n", $lines) . "\n";
     }

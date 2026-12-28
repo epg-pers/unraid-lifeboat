@@ -13,6 +13,8 @@ use Lifeboat\System\Runner;
 final class FlakyRunner implements Runner
 {
     public ?string $failOn = null;
+    /** @var (callable(list<string>):void)|null called before every command */
+    public $onRun = null;
 
     public function __construct(private readonly Runner $inner)
     {
@@ -20,6 +22,9 @@ final class FlakyRunner implements Runner
 
     public function run(array $argv, array $env = [], ?string $stdin = null, ?callable $onLine = null, int $timeout = 0): ProcResult
     {
+        if ($this->onRun !== null) {
+            ($this->onRun)($argv);
+        }
         if ($this->failOn !== null && in_array($this->failOn, $argv, true)) {
             return new ProcResult(1, '', 'simulated failure');
         }
