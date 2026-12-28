@@ -9,7 +9,7 @@
   const CSRF = root.dataset.csrf || '';
   const API = root.dataset.api || '/plugins/lifeboat/api.php';
   const WEEKDAYS = ['Sunday', 'Monday', 'Tuesday', 'Wednesday', 'Thursday', 'Friday', 'Saturday'];
-  const S = { boot: null, tab: 'dashboard', mode: 'main', wizard: null, restore: null, settings: null, stats: {}, statsPending: {}, statsRound: 0, screen: '', kit: null, showLog: false, polling: null, loadError: '' };
+  const S = { boot: null, tab: 'dashboard', mode: 'main', wizard: null, restore: null, settings: null, stats: {}, statsPending: {}, statsRound: 0, updateAsked: false, updating: '', screen: '', kit: null, showLog: false, polling: null, loadError: '' };
 
   // ---------- plumbing ----------
 
@@ -216,6 +216,15 @@
       const finishingRestore = S.mode === 'disaster' && S.restore && S.restore.started;
       if (!finishingRestore) S.mode = S.boot.config.setupComplete ? 'main' : (S.mode === 'main' ? 'welcome' : S.mode);
       if (S.boot.job && S.boot.job.status === 'running') startPolling();
+      if (!S.updateAsked) {
+        // Once per visit, in the background: the page never waits for the internet.
+        S.updateAsked = true;
+        api('checkUpdate').then(function (data) {
+          const changed = S.boot && data.update.available !== (S.boot.update || {}).available;
+          if (S.boot) S.boot.update = data.update;
+          if (changed && !S.updating) render();
+        }, function () { /* offline: nothing to show */ });
+      }
     } catch (e) {
       S.loadError = e.message;
     }
@@ -293,10 +302,51 @@
     if (!S.boot.engineReady) {
       root.appendChild(el('div', { class: 'lb-banner lb-banner-bad', text: 'The backup engine is missing. Remove and reinstall the Lifeboat plugin to fix this.' }));
     }
+    const banner = updateBanner();
+    if (banner) root.appendChild(banner);
     if (S.mode === 'welcome') root.appendChild(viewWelcome());
     else if (S.mode === 'wizard') root.appendChild(viewWizard());
     else if (S.mode === 'disaster') root.appendChild(viewDisaster());
     else root.appendChild(viewMain());
+  }
+
+  function updateBanner() {
+    const u = S.boot.update;
+    if (S.updating) {
+      return el('div', { class: 'lb-banner lb-banner-info', role: 'status', text: S.updating });
+    }
+    if (!u || !u.available) return null;
+    const busy = S.boot.job && S.boot.job.status === 'running';
+    return el('div', { class: 'lb-banner lb-banner-info lb-row' },
+      el('span', { text: 'Lifeboat ' + u.latest + ' is available. You have ' + u.current + '.' + (busy ? ' Update once the current job has finished.' : '') }),
+      el('span', { class: 'lb-spacer' }),
+      button('Update now', async function () {
+        await api('update');
+        S.updating = 'Updating Lifeboat… this takes about a minute. Your settings and backups are not touched.';
+        render();
+        waitForUpdate(u.current, 60);
+      }, 'primary', { disabled: busy }));
+  }
+
+  /** Polls until the server answers with a different version, then starts afresh. */
+  function waitForUpdate(from, triesLeft) {
+    setTimeout(async function () {
+      let version = from;
+      try {
+        version = (await api('bootstrap')).version;
+      } catch {
+        /* The plugin is being replaced: no answer is expected for a moment. */
+      }
+      if (version !== from) {
+        window.location.reload();
+      } else if (triesLeft > 0) {
+        waitForUpdate(from, triesLeft - 1);
+      } else {
+        S.updating = '';
+        toast('The update did not finish. Try again from the Plugins page.', 'error');
+        render();
+      }
+    }, 3000);
   }
 
   function jobChip() {
@@ -386,14 +436,25 @@
         ? info.detail + ' ' + U.formatBytes(info.sizeBytes) + ' on disk: the first backup uploads all of it, later ones only what changed.'
         : (info.detail || '') + (info.keepRunning ? ' · This server looks up names through it, so it is always copied while running.' : '');
       const allPaths = isContainer ? (info.dataPaths || []).concat(info.otherPaths || [], item.paths).filter(function (p, i, a) { return a.indexOf(p) === i; }) : [];
+      const image = { on: item.image === 'always' || (item.image !== 'never' && !!info.localImage) };
+      const summary = function () { return U.plural(item.paths.length, 'folder') + ' selected' + (image.on && !item.gone ? ', and its image' : ''); };
+      const size = info.imageSize ? ' (' + U.formatBytes(info.imageSize) + ')' : '';
       const details = isContainer ? el('details', { class: 'lb-folders' },
-        el('summary', { text: U.plural(item.paths.length, 'folder') + ' selected' }),
-        allPaths.length === 0 ? el('p', { class: 'lb-help', text: 'This container stores nothing outside itself, so there is nothing to back up.' }) : null,
+        el('summary', { text: summary() }),
+        item.gone ? null : check(image, 'on', 'Save its image too' + size, info.localImage
+          ? 'This image exists only on this server, so it cannot be downloaded again. Leave this ticked.'
+          : 'Not needed: a restore downloads the image again. Tick it to keep your own copy in case it is ever withdrawn.', function () {
+          // Back at what Lifeboat would choose itself, the choice is left to it again.
+          item.image = image.on === !!info.localImage ? 'auto' : (image.on ? 'always' : 'never');
+          details.querySelector('summary').textContent = summary();
+          onChange();
+        }),
+        allPaths.length === 0 ? el('p', { class: 'lb-help', text: 'This container stores nothing outside itself. Only its image can be saved.' }) : null,
         allPaths.map(function (path) {
           const state = { on: item.paths.indexOf(path) !== -1 };
           return check(state, 'on', path, (info.otherPaths || []).indexOf(path) !== -1 ? 'Shared or media folder. Usually large; leave off unless you need it.' : '', function () {
             item.paths = state.on ? item.paths.concat([path]) : item.paths.filter(function (p) { return p !== path; });
-            details.querySelector('summary').textContent = U.plural(item.paths.length, 'folder') + ' selected';
+            details.querySelector('summary').textContent = summary();
             onChange();
           });
         })) : null;
@@ -738,7 +799,10 @@
   function restoreNote(item) {
     if (item.type === 'container') {
       if (item.presentHere) return 'Its data is replaced with the backed-up copy.';
-      return item.hasTemplate ? 'Not on this server: it will be recreated from its template.' : 'Not on this server and no template was saved: only its data is restored.';
+      const image = item.hasImage ? ' Its saved image is used if this server no longer has it.' : '';
+      if (item.hasTemplate) return 'Not on this server: it will be recreated from its template.' + image;
+      if (item.hasSettings) return 'Not on this server: it will be created again from its saved settings.' + image;
+      return 'Not on this server and no template was saved: only its data is restored.';
     }
     if (item.type === 'vm') {
       if (item.presentHere) return 'The machine is shut down, its disks are replaced with the backed-up copy, and it is started again.';

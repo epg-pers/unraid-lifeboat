@@ -79,6 +79,11 @@ final class Manifest
                 $paths[] = $type === 'folder' ? Config::cleanFolder((string) $path, $mountRoot) : Config::cleanPath((string) $path);
             }
             $item['id'] = $id;
+            $item['imageSnapshot'] = preg_match('/^[0-9a-f]{8,64}$/', (string) ($item['imageSnapshot'] ?? '')) === 1 ? (string) $item['imageSnapshot'] : '';
+            if ($type === 'container') {
+                $item['container'] = is_array($item['container'] ?? null) ? $item['container'] : [];
+                $item['container']['spec'] = is_array($item['container']['spec'] ?? null) ? $item['container']['spec'] : null;
+            }
             $item['paths'] = $paths;
             $item['excludes'] = array_values(array_map('strval', (array) ($item['excludes'] ?? [])));
             $items[] = $item;

@@ -49,9 +49,12 @@ final class Inventory
                     'detail' => $c['image'],
                     'available' => true,
                     'running' => $c['running'],
-                    'recommended' => $split['data'] !== [],
+                    'recommended' => $split['data'] !== [] || ($c['localImage'] ?? false) === true,
                     // Stopping the server's own DNS would cut the backup off from its storage.
                     'keepRunning' => self::isNameserver($c['ip'], $this->paths->resolvConf),
+                    'localImage' => !empty($c['localImage']),
+                    'imageSize' => (int) ($c['imageSize'] ?? 0),
+                    'hasTemplate' => is_file($this->paths->templatesDir . '/my-' . $c['name'] . '.xml'),
                     'dataPaths' => $split['data'],
                     'otherPaths' => $split['other'],
                 ];
