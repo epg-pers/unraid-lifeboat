@@ -331,8 +331,9 @@ final class BackupJob
                     $this->journal->started($item['container']);
                     $stopped = false;
                     $info[] = 'The storage could not be reached with this container stopped, so it was copied while running.';
-                    for ($wait = 0; $wait < 10 && !$this->reachable($clients); $wait++) {
-                        sleep(2);
+                    // Give it a moment to answer again before the upload starts.
+                    for ($wait = 0; $wait < 40 && !$this->reachable($clients); $wait++) {
+                        usleep(500_000);
                     }
                 }
             }
@@ -383,8 +384,10 @@ final class BackupJob
 
     /**
      * True when every internet destination's host name can still be looked up.
+     * The answer changes as containers stop and start.
      *
      * @param array<string,Restic> $clients
+     * @phpstan-impure
      */
     private function reachable(array $clients): bool
     {
