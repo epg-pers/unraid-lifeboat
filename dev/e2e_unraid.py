@@ -7,7 +7,7 @@ Leaves the server as it found it (Lifeboat's settings are put back).
 
 Environment:
   UNRAID_HOST        ssh host alias (default: unraid)
-  UNRAID_URL         web UI address, e.g. http://192.168.1.107
+  UNRAID_URL         web UI address, e.g. http://tower
   UNRAID_USER/PASS   web UI login
   LIFEBOAT_DEST      JSON for the destination to test with
                      (default: a local folder under /tmp on the server)
