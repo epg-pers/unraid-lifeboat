@@ -35,17 +35,71 @@ Each item is one restic snapshot per run, tagged `lifeboat` and `item=<id>`:
 | `container:<name>` | The folders chosen for that container |
 | `flash` | `/boot/config` |
 | `vms` | `/etc/libvirt/qemu` (definitions and NVRAM) |
+| `vm:<name>` | That machine's disk image files and its UEFI settings file |
+| `folder:<id>` | One folder chosen by the user, inside a share or pool |
 | `manifest` | A JSON document describing the run |
 
 The manifest lists every item with its snapshot id, and for each container its image, network,
-whether it was running, and the full text of its Unraid template. Restore reads the manifest first
-and plans from it, so a container can be rebuilt on a server that has never seen it.
+whether it was running, and the full text of its Unraid template. For each virtual machine it holds
+the libvirt definition, the disk paths, and whether it was running and set to autostart. Restore
+reads the manifest first and plans from it, so a container or machine can be rebuilt on a server
+that has never seen it.
+
+## Virtual machine disks
+
+A running machine is never stopped. For each disk image Lifeboat asks libvirt for an external,
+disk-only snapshot: the machine's writes go to a new overlay file next to the image
+(`<image>.lifeboat-snapshot`), so the image itself stops changing. The image is backed up, then the
+overlay is merged back into it (`blockcommit`, active, with pivot) and deleted.
+
+- If the guest agent answers, filesystems are frozen for the instant of the snapshot. Without it
+  the copy is crash-consistent: what the disk would hold after a power cut.
+- The snapshot is taken without libvirt metadata, so it never appears in Unraid's snapshot list,
+  and the merge names its base explicitly, so snapshots the user made are never flattened.
+- An image that already depends on other images (a user snapshot) is backed up with all of them.
+  The image format is taken from the machine's definition and never guessed from the file, so a
+  guest cannot name a file on the server as part of its own disk.
+- An overlay is only ever deleted after checking that no machine's disk depends on it. If the user
+  takes a snapshot of their own while the backup runs, the overlay has become part of the disk and
+  is left alone.
+- A merge that was cut off is finished, or dropped and started again, before a new one is tried.
+- If the machine list or a machine's state cannot be read, the item fails. It is never read as
+  "not here" or "not running".
+- A machine that is shut off is copied as it is. If it is started during the copy, the run reports
+  that the copy may be unusable.
+- The overlay is written to the journal before the snapshot. If the worker dies, the recovery pass
+  merges it. If the server reboots, the machine boots from the overlay, which is why it sits on
+  permanent storage, and the next backup merges it before taking a new one.
+- If the machine is shut down while on the overlay, nothing can be merged until it runs again.
+  The run says so and names the file, which must not be deleted.
+- A restore is refused when the machine's disks no longer match the backup (a snapshot taken
+  since, or different disk files), or when another running machine uses the same files: a
+  restored disk under a newer snapshot would destroy the machine.
+- Restoring shuts the machine down (forced after two minutes), moves the current disks aside,
+  writes the backed-up ones as sparse files, registers the machine if it is missing, and starts it
+  if it was running.
+- Nothing is restored to a path under `/mnt/<disk>` when that disk or pool is not mounted: the
+  write would land in memory.
+
+## Containers the backup depends on
+
+A container whose address is in the server's `/etc/resolv.conf` is the server's DNS. Stopping it
+would leave the backup unable to find its storage, and the house without name lookups, so it is
+always copied while running. As a second line of defence, after any container is stopped Lifeboat
+checks that every internet destination's host name still resolves; if not, the container is
+started again at once and copied while running.
+
+Restoring that container from an internet destination is refused while it is the server's DNS:
+its data cannot be replaced while it runs, and cannot be downloaded while it is stopped. Point
+Unraid at another DNS server for the restore.
 
 ## Rules the code keeps
 
 - One item failing never stops the others.
 - A container stopped for its backup is started again in a `finally` block; if that fails an alert
   is raised. Cancelling stops the backup engine only: Docker commands are never cancelled.
+- A virtual machine's snapshot is merged back in a `finally` block; if that fails an alert is
+  raised and the recovery pass keeps trying.
 - Every stop and every move is written to a journal first. If the worker is killed, the next run
   (or a check every five minutes) starts the containers and puts the data back.
 - A restore moves the current data aside before writing, so a failed restore puts it back.
@@ -83,8 +137,9 @@ only with a figure read from the provider's own pricing page, with the date and 
 1. Docker networks that containers need and that Unraid does not create itself.
 2. Unraid settings, by category (templates, shares, user scripts, plugins, users, system).
 3. Containers, in Unraid's autostart order.
-4. Virtual machine definitions that are not already present.
-5. In a disaster restore, Lifeboat's own settings, so the schedule resumes.
+4. Extra folders.
+5. Virtual machine definitions that are not already present, then virtual machine disks.
+6. In a disaster restore, Lifeboat's own settings, so the schedule resumes.
 
 ## Known limits
 
@@ -95,5 +150,16 @@ only with a figure read from the provider's own pricing page, with the date and 
   not rolled back automatically; the previous data is beside it, in a folder ending
   `.lifeboat-previous-<time>`.
 - Two servers must not share one folder or bucket prefix: their runs would be pruned together.
+- The freeze-through-the-guest-agent path has only been exercised by automated tests with a
+  pretend libvirt. The live test machine has no agent.
+- A machine shut down while on its backup snapshot keeps using the overlay file until it next runs.
+- A virtual TPM's state is not part of a machine's backup unless it lives in the libvirt folder
+  that the definitions item covers. Where Unraid keeps it has not been checked.
+- Restoring an extra folder that is a whole share renames the share aside first, so Unraid briefly
+  shows a second share ending `.lifeboat-previous-<time>`.
+- Machines whose names hold characters outside letters, digits, spaces and `_ . + ( ) -` are not
+  offered for disk backup.
+- Restoring a virtual machine needs free space for the restored disks while the previous ones are
+  moved aside.
 - A folder shared by two containers is backed up under both; deduplication makes the second copy free.
 - "Keep running" backups of databases can capture a file mid-write. "Stop while copying" is the default.

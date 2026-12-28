@@ -94,6 +94,61 @@ final class ApiTest extends TestCase
         self::assertTrue($this->env->app->config->load()['setupComplete']);
     }
 
+    public function testBrowsingListsFoldersInsideTheSharesOnly(): void
+    {
+        $root = $this->env->paths->mountRoot;
+        Files::ensureDir("$root/user/Documents/tax", 0755);
+        Files::ensureDir("$root/user/backups", 0755);
+        file_put_contents("$root/user/a-file.txt", 'x');
+        symlink('/etc', "$root/user/escape");
+
+        $top = $this->api->handle('browse', ['path' => '']);
+        self::assertSame([realpath($root), null, false], [$top['path'], $top['parent'], $top['selectable']]);
+        self::assertSame(['user'], $top['folders']);
+
+        $share = $this->api->handle('browse', ['path' => "$root/user"]);
+        self::assertFalse($share['selectable'], 'a whole pool is not offered as one folder');
+        self::assertSame(['backups', 'Documents', 'domains'], $share['folders'], 'folders only, no files, no links out');
+
+        $inside = $this->api->handle('browse', ['path' => "$root/user/Documents"]);
+        self::assertTrue($inside['selectable']);
+        self::assertSame(realpath("$root/user"), $inside['parent']);
+
+        foreach (['/etc', "$root/user/escape", "$root/../..", "$root/user/a-file.txt", "$root/nowhere"] as $bad) {
+            try {
+                $this->api->handle('browse', ['path' => $bad]);
+                self::fail("$bad should not be browsable");
+            } catch (InvalidArgumentException $e) {
+                self::assertNotSame('', $e->getMessage());
+            }
+        }
+    }
+
+    public function testABackupListsItsMachinesAndFoldersWithoutTheirDefinitions(): void
+    {
+        $root = $this->env->paths->mountRoot;
+        Files::ensureDir("$root/user/docs", 0755);
+        file_put_contents("$root/user/docs/a", 'x');
+        $this->env->machine('ha', 'disk', false);
+        $settings = $this->settings();
+        $settings['items'] = ['vm:ha' => ['enabled' => true], 'folder:docs' => ['enabled' => true, 'paths' => ["$root/user/docs"]]];
+        $this->api->handle('saveConfig', ['config' => $settings]);
+        $id = JobState::newId('backup');
+        $job = new BackupJob($this->env->paths, $this->env->app->destinations, $this->env->containers, new JobState($this->env->paths, 'backup', $id), static fn (): bool => false, $this->env->vms);
+        self::assertSame('success', $job->run($this->env->app->config->load(), $id, 'manual')['status']);
+
+        $snapshot = $this->api->handle('runs', ['destinationId' => 'local'])['runs'][0]['snapshot'];
+        $run = $this->api->handle('run', ['destinationId' => 'local', 'snapshot' => $snapshot]);
+        $byId = array_column($run['items'], null, 'id');
+        self::assertSame(['vm', true, true], [$byId['vm:ha']['type'], $byId['vm:ha']['presentHere'], $byId['vm:ha']['hasTemplate']]);
+        self::assertSame(['folder', true], [$byId['folder:docs']['type'], $byId['folder:docs']['presentHere']]);
+        self::assertStringNotContainsString('<domain>', (string) json_encode($run));
+
+        $boot = $this->api->handle('bootstrap', []);
+        self::assertSame('docs', $boot['config']['items']['folder:docs']['name']);
+        self::assertContains('vm:ha', array_column($boot['items'], 'id'));
+    }
+
     public function testConnectionTestReportsExistingBackupsAndWrongPasswords(): void
     {
         $dest = $this->settings()['destinations'][0];

@@ -79,7 +79,7 @@
       if (!item.available) return;
       items[item.id] = {
         enabled: !!item.recommended,
-        mode: 'stop',
+        mode: item.keepRunning ? 'live' : 'stop',
         paths: item.type === 'container' ? item.dataPaths.slice() : [],
         excludes: [],
       };
@@ -98,9 +98,22 @@
       merged[id] = saved[id] ? Object.assign({ excludes: [], paths: [], mode: 'stop' }, saved[id]) : Object.assign(defaults[id], { enabled: false });
     });
     Object.keys(saved).forEach(function (id) {
-      if (!merged[id]) merged[id] = Object.assign({ excludes: [], paths: [], mode: 'stop', gone: true }, saved[id]);
+      // An extra folder exists only in the saved selection, so it is never "gone".
+      if (!merged[id]) merged[id] = Object.assign({ excludes: [], paths: [], mode: 'stop', gone: id.indexOf('folder:') !== 0 }, saved[id]);
     });
     return merged;
+  }
+
+  /**
+   * A new extra-folder entry for the selection, keyed by an id not yet in use.
+   * Returns { id, item }.
+   */
+  function folderItem(path, existingIds) {
+    const clean = String(path).replace(/\/+$/, '');
+    const name = clean.slice(clean.lastIndexOf('/') + 1) || clean;
+    const taken = existingIds.filter(function (id) { return id.indexOf('folder:') === 0; }).map(function (id) { return id.slice(7); });
+    const id = slug(name, taken).replace(/^destination$/, 'folder');
+    return { id: 'folder:' + (taken.indexOf(id) === -1 ? id : slug(id, taken)), item: { enabled: true, mode: 'live', name: name, paths: [clean], excludes: [] } };
   }
 
   function passwordProblem(password, confirm, minLength) {
@@ -127,5 +140,5 @@
     return id;
   }
 
-  return { formatBytes, formatAgo, formatDuration, plural, health, defaultItems, mergeItems, passwordProblem, generatePassword, slug };
+  return { formatBytes, formatAgo, formatDuration, plural, health, defaultItems, mergeItems, folderItem, passwordProblem, generatePassword, slug };
 });

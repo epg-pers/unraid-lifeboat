@@ -97,7 +97,14 @@ final class Worker
         if ($journal->isEmpty()) {
             return;
         }
-        $report = $journal->recover($this->app->containers);
+        $report = $journal->recover($this->app->containers, $this->app->vms);
+        try {
+            $snapshots = new VmSnapshots($this->app->vms, $journal, static function (string $line): void {
+            });
+            $report = array_merge($report, $snapshots->recover());
+        } catch (Throwable) {
+            // The VM service is not answering. The entry stays in the journal and the next pass tries again.
+        }
         if ($report !== []) {
             $this->app->notifier->notify('warning', 'Lifeboat cleaned up after an interrupted job', implode(' ', $report));
         }
@@ -127,8 +134,14 @@ final class Worker
         if (empty($config['setupComplete'])) {
             throw new \RuntimeException('Lifeboat has not been set up yet.');
         }
-        $job = new BackupJob($this->app->paths, $this->app->destinations, $this->app->containers, $state, fn (): bool => $this->app->cancelled());
+        $job = new BackupJob($this->app->paths, $this->app->destinations, $this->app->containers, $state, fn (): bool => $this->app->cancelled(), $this->app->vms);
         $run = $job->run($config, $id, $trigger);
+
+        $unmerged = array_filter($run['items'], static fn (array $i): bool => !empty($i['snapshotStuck']));
+        if ($unmerged !== []) {
+            $this->app->notifier->notify('alert', 'A virtual machine snapshot was not merged', implode(', ', array_column($unmerged, 'name'))
+                . ' still run on a temporary snapshot file. They keep working; do not delete the file. Lifeboat keeps trying to merge it.');
+        }
 
         $restartFailed = array_filter($run['items'], static fn (array $i): bool => !empty($i['restartFailed']));
         if ($restartFailed !== []) {
@@ -160,7 +173,7 @@ final class Worker
         $state->step('Reading the backup index');
         $restic = $this->app->destinations->restic((array) $request['destination'], (string) $request['password']);
         $restic->unlock();
-        $manifest = Manifest::parse($restic->dump((string) $request['manifestSnapshot'], '/' . Manifest::FILENAME));
+        $manifest = Manifest::parse($restic->dump((string) $request['manifestSnapshot'], '/' . Manifest::FILENAME), $this->app->paths->mountRoot);
         $job = new RestoreJob($this->app->paths, $this->app->containers, $this->app->vms, $state, fn (): bool => $this->app->cancelled());
         $run = $job->run($restic, $manifest, $request, $id);
         if (!empty($request['adoptConfig']) && $this->app->config->exists()) {
