@@ -209,6 +209,16 @@
       rows: Object.keys(rows).map(function (id) { return rows[id]; }).sort(function (a, b) { return b.size - a.size || a.name.localeCompare(b.name); }) };
   }
 
-  return { formatBytes, formatAgo, formatDuration, plural, health, defaultItems, mergeItems, folderItem, passwordProblem, generatePassword, slug,
+  /** What to say about a folder's size; nothing until it has been asked for. */
+  function sizeText(size) {
+    if (!size) return '';
+    if (size.state === 'done') return formatBytes(size.bytes);
+    if (size.state === 'waiting') return 'measuring…';
+    if (size.state === 'slow') return 'too large to measure quickly';
+    if (size.state === 'missing') return 'no longer exists';
+    return 'size unknown';
+  }
+
+  return { formatBytes, formatAgo, formatDuration, plural, health, defaultItems, mergeItems, folderItem, passwordProblem, generatePassword, slug, sizeText,
     usageSeries, chartLayout, itemUsage };
 });

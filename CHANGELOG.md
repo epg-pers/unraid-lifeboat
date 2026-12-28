@@ -4,6 +4,14 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/). Ver
 
 ## [Unreleased]
 
+## [2026.12.28h]
+
+### Added
+
+- The list of things to back up shows the size of each folder: a container's folders when its
+  list is opened, and extra folders straight away. Sizes are measured in the background at low
+  priority and remembered for a day.
+
 ## [2026.12.28g]
 
 ### Fixed

@@ -244,4 +244,20 @@ final class ApiTest extends TestCase
         self::assertSame('correct horse battery', $kit['password']);
         self::assertSame($this->env->root . '/repo', $kit['destinations'][0]['fields'][0]['value']);
     }
+
+    public function testFolderSizesAreOnlyGivenForFoldersThisServerOffers(): void
+    {
+        $dir = $this->env->container('app', ['f' => 'x']);
+        // Offered by the container itself, not yet chosen in the settings.
+        $this->env->config([]);
+
+        $answer = $this->api->handle('folderSizes', ['paths' => [$dir, '/etc', '/root/.ssh', 7, ['x']]]);
+        self::assertSame([$dir], array_keys($answer['sizes']));
+        self::assertSame('waiting', $answer['sizes'][$dir]['state']);
+        self::assertSame([['measure']], $this->launched, 'a worker is started to measure it');
+
+        $this->api->handle('folderSizes', ['paths' => [$dir]]);
+        self::assertCount(1, $this->launched, 'and only one');
+        self::assertSame([], $this->api->handle('folderSizes', ['paths' => 'not a list'])['sizes']);
+    }
 }

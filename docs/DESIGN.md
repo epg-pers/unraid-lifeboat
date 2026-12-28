@@ -150,6 +150,24 @@ from the destination's total size, which is cached for an hour.
 There is no per-item share of the stored total, because deduplicated data does not belong to one
 item.
 
+## Folder sizes
+
+The list of things to back up shows how big each folder is, so a large one can be left out.
+Measuring means reading every entry in the folder, which can take minutes on a full share, so
+the page never waits for it:
+
+- The page asks about a container's folders when its list is opened, and about extra folders
+  when the list is drawn. The server answers at once with what it remembers.
+- Anything not measured in the last day is marked as waiting and a background worker is started.
+  It measures one folder at a time with `du`, at the lowest processor and disk priority, for five
+  minutes at most per folder; a folder that takes longer is reported as too large to measure
+  quickly.
+- The page asks again every few seconds until nothing is waiting.
+
+Answers are kept in the state folder in memory (`/var/lib/lifeboat`), not on the flash drive.
+Only folders the server itself offers are measured. The size is of the files as they are, before
+exclusions, compression and deduplication.
+
 ## Updates
 
 The web UI asks Unraid's plugin manager (`plugin check lifeboat.plg`) whether a newer version is

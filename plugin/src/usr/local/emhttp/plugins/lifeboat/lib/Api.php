@@ -44,6 +44,7 @@ final class Api
             'stats' => $this->stats((string) ($payload['destinationId'] ?? ''), !empty($payload['refresh'])),
             'recoveryKit' => $this->recoveryKit(),
             'browse' => $this->browse((string) ($payload['path'] ?? '')),
+            'folderSizes' => $this->folderSizes(is_array($payload['paths'] ?? null) ? $payload['paths'] : []),
             'checkUpdate' => ['update' => $this->app->updater->check(!empty($payload['force']), time())],
             'update' => $this->update(),
             default => throw new InvalidArgumentException('Unknown request.'),
@@ -314,6 +315,44 @@ final class Api
         }
         return ['path' => $real, 'parent' => $real === $root ? null : dirname($real), 'selectable' => $selectable,
             'folders' => array_slice(array_values($folders), 0, 1000)];
+    }
+
+    /**
+     * How big the folders offered for backup are. Answers at once with what is known and has
+     * the rest measured in the background; the page asks again until nothing is waiting.
+     *
+     * @param array<mixed> $paths
+     * @return array<string,mixed>
+     */
+    private function folderSizes(array $paths): array
+    {
+        // Only folders this server itself offers: a container's, or one already chosen in the settings.
+        $offered = [];
+        foreach ($this->app->inventory->items()['items'] as $item) {
+            foreach (array_merge($item['dataPaths'] ?? [], $item['otherPaths'] ?? []) as $path) {
+                $offered[(string) $path] = true;
+            }
+        }
+        foreach ($this->app->config->load()['items'] ?? [] as $item) {
+            foreach ($item['paths'] ?? [] as $path) {
+                $offered[(string) $path] = true;
+            }
+        }
+        $wanted = [];
+        foreach ($paths as $path) {
+            if (is_string($path) && isset($offered[$path]) && count($wanted) < FolderSizes::MOST) {
+                $wanted[$path] = true;
+            }
+        }
+        $known = $this->app->folderSizes->ask(array_map('strval', array_keys($wanted)), time());
+        if ($known['queued']) {
+            if ($this->launcher !== null) {
+                ($this->launcher)(['measure']);
+            } else {
+                exec('setsid ' . escapeshellarg($this->app->paths->pluginDir . '/bin/lifeboat-worker') . ' measure >/dev/null 2>&1 &');
+            }
+        }
+        return ['sizes' => $known['sizes']];
     }
 
     /**

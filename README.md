@@ -75,7 +75,8 @@ A four-step wizard: where backups go, what to back up, when, and the encryption 
 ### Choosing what to back up
 
 Containers, virtual machines and extra folders are one list. Each container shows its folders and
-whether its image is saved.
+whether its image is saved. Open a container to see how big each folder is before deciding to
+include it; a large share is measured in the background and its size appears when ready.
 
 ![Settings: destinations, the list of things to back up, schedule, retention, alerts](docs/images/choose.png)
 
