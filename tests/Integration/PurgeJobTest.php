@@ -47,6 +47,14 @@ final class PurgeJobTest extends TestCase
         ]);
     }
 
+    /**
+     * @phpstan-impure each backup is a new run with its own result
+     */
+    private function backUp(Worker $worker): int
+    {
+        return $worker->main(['backup', '--trigger', 'manual']);
+    }
+
     private function restic(): Restic
     {
         $config = $this->env->app->config->load();
@@ -71,10 +79,10 @@ final class PurgeJobTest extends TestCase
     {
         $worker = new Worker($this->env->app);
         $this->configure(['config', 'media', 'media-kept']);
-        self::assertSame(Worker::EXIT_OK, $worker->main(['backup', '--trigger', 'manual']));
+        self::assertSame(Worker::EXIT_OK, $this->backUp($worker));
         file_put_contents($this->dir . '/config/settings.json', '{"a":2}');
         sleep(1); // run ids are per second
-        self::assertSame(Worker::EXIT_OK, $worker->main(['backup', '--trigger', 'manual']));
+        self::assertSame(Worker::EXIT_OK, $this->backUp($worker));
         $before = $this->restic()->stats()['bytes'];
         self::assertArrayHasKey('media/clip[1].bin', $this->storedCopies()[0]);
 
@@ -124,7 +132,7 @@ final class PurgeJobTest extends TestCase
         self::assertSame(Worker::EXIT_OK, $worker->main(['purge', '--item', 'container:cam', '--folder', $this->media]));
         self::assertStringContainsString('No backup holds', $this->env->app->history->all()[0]['message']);
         sleep(1);
-        self::assertSame(Worker::EXIT_OK, $worker->main(['backup', '--trigger', 'manual']));
+        self::assertSame(Worker::EXIT_OK, $this->backUp($worker));
         self::assertSame(['backup', 'success'], [$this->env->app->history->all()[0]['type'], $this->env->app->history->all()[0]['status']]);
         // Thinning out old backups still works on the ones that were changed, and the newest is whole.
         $after = $api->handle('runs', ['destinationId' => 'local'])['runs'];
@@ -146,7 +154,7 @@ final class PurgeJobTest extends TestCase
     {
         $worker = new Worker($this->env->app);
         $this->configure(['config', 'media']);
-        self::assertSame(Worker::EXIT_OK, $worker->main(['backup', '--trigger', 'manual']));
+        self::assertSame(Worker::EXIT_OK, $this->backUp($worker));
         $this->configure(['config']);
 
         $forgets = 0;
@@ -192,7 +200,7 @@ final class PurgeJobTest extends TestCase
         $worker = new Worker($this->env->app);
         // The whole container folder and its media folder were both saved.
         $this->env->config(['container:cam' => ['enabled' => true, 'mode' => 'stop', 'paths' => [$this->dir, $this->media]]]);
-        self::assertSame(Worker::EXIT_OK, $worker->main(['backup', '--trigger', 'manual']));
+        self::assertSame(Worker::EXIT_OK, $this->backUp($worker));
         $before = $this->storedCopies();
         $api = new Api($this->env->app, function (array $args): void {
             $this->launched[] = $args;
@@ -230,7 +238,7 @@ final class PurgeJobTest extends TestCase
     {
         $worker = new Worker($this->env->app);
         $this->configure(['media']);
-        self::assertSame(Worker::EXIT_OK, $worker->main(['backup', '--trigger', 'manual']));
+        self::assertSame(Worker::EXIT_OK, $this->backUp($worker));
         $api = new Api($this->env->app, function (array $args): void {
             $this->launched[] = $args;
         });
