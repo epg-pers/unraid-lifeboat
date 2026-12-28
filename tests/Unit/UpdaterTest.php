@@ -90,6 +90,8 @@ final class UpdaterTest extends TestCase
         $after = $this->updater('2099.01.01', false)->check(true, 1800000100);
         self::assertSame('2099.01.01', $after['latest']);
         self::assertSame(1800000100, $after['checked']);
+        self::assertFalse($after['ok'], 'but it says that the last check got no answer');
+        self::assertTrue($this->updater('2099.01.01')->check(true, 1800000200)['ok']);
     }
 
     public function testUpdatingRunsThePluginManagerUnlessAJobHoldsTheLock(): void

@@ -15,6 +15,10 @@
 
 <CHANGES>
 ### &version;
+- Dashboard: storage over time, and what each item takes up.
+- Settings: installed version and a Check for updates button.
+
+### 2026.12.28e
 - First public release, under the MIT licence. Installing by link and one-button updates now work.
 
 ### 2026.12.28d

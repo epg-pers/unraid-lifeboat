@@ -69,8 +69,8 @@
 #lifeboat-app .lb-input:focus { border-color: var(--lb-accent); outline: 2px solid var(--lb-accent); outline-offset: 0; }
 #lifeboat-app input[type=checkbox] { all: revert; width: 17px; height: 17px; margin: 3px 0 0; accent-color: var(--lb-accent); flex: none; cursor: pointer; }
 .lb-form { display: grid; gap: 14px; }
-.lb-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(200px, 1fr)); gap: 14px; }
-#lifeboat-app label.lb-field { display: grid; gap: 5px; margin: 0; padding: 0; width: auto; float: none; }
+.lb-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(200px, 1fr)); gap: 14px; align-items: start; }
+#lifeboat-app label.lb-field { display: grid; gap: 5px; align-content: start; margin: 0; padding: 0; width: auto; float: none; }
 .lb-label { font-weight: 600; font-size: 13px; }
 #lifeboat-app label.lb-check { display: flex; gap: 10px; align-items: flex-start; cursor: pointer; margin: 0; padding: 0; width: auto; float: none; font-weight: 400; }
 #lifeboat-app label.lb-check > span > span:first-child { font-weight: 500; }
@@ -174,3 +174,24 @@
   #lb-kit, #lb-kit * { visibility: visible !important; color: #000 !important; }
   #lb-kit { position: absolute; left: 0; top: 0; width: 100%; border: 0; background: #fff; }
 }
+
+/* Storage chart and usage table. One blue for data; words stay in the page's own text colour. */
+#lifeboat-app { --lb-data: #228be6; }
+.lb-chart-wrap { position: relative; margin: 6px 0 4px; }
+.lb-chart { display: block; width: 100%; height: auto; }
+.lb-chart-grid { stroke: currentColor; stroke-opacity: 0.14; stroke-width: 1; }
+.lb-chart-label { fill: currentColor; fill-opacity: 0.7; font-size: 12px; }
+.lb-chart-line { fill: none; stroke: var(--lb-data); stroke-width: 2; stroke-linejoin: round; stroke-linecap: round; }
+.lb-chart-area { fill: var(--lb-data); fill-opacity: 0.1; }
+.lb-chart-dot { fill: var(--lb-data); }
+.lb-chart-hair { stroke: currentColor; stroke-opacity: 0.45; stroke-width: 1; }
+.lb-chart-tip { position: absolute; top: 0; transform: translateX(-50%); white-space: nowrap; pointer-events: none; font-size: 12px; font-weight: 600;
+  padding: 3px 8px; border-radius: 6px; border: 1px solid var(--lb-line); background: rgba(20, 20, 20, 0.92); color: #fff; }
+.lb-chart-tip[hidden] { display: none; }
+#lifeboat-app .lb-sub-title { font-size: 15px; margin: 18px 0 6px; }
+#lifeboat-app .lb-table { width: 100%; border-collapse: collapse; margin: 6px 0 10px; background: none; border: 0; }
+#lifeboat-app .lb-table th, #lifeboat-app .lb-table td { padding: 6px 8px 6px 0; border: 0; border-bottom: 1px solid var(--lb-line); text-align: left; font-weight: 400; background: none; color: inherit; }
+#lifeboat-app .lb-table thead th { font-size: 12px; opacity: 0.72; font-weight: 600; }
+#lifeboat-app .lb-table .lb-num { text-align: right; white-space: nowrap; font-variant-numeric: tabular-nums; width: 1%; padding-left: 16px; }
+#lifeboat-app .lb-usage tbody th { font-weight: 600; width: 30%; overflow-wrap: anywhere; }
+.lb-usage-bar span { display: block; height: 8px; border-radius: 4px; background: var(--lb-data); }

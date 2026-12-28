@@ -571,3 +571,73 @@ test('an image that exists only here is saved by default, and a public one can b
   assert.equal(saved.items['container:plex'].image, 'auto', 'unticked again, the choice goes back to Lifeboat rather than being pinned to never');
   app.close();
 });
+
+test('the dashboard charts storage over time and lists what takes the space', async () => {
+  const boot = configured();
+  boot.usage = [{ t: 1799000000, bytes: { 'cloudflare-r2': 40e9 } }, { t: 1799086400, bytes: { 'cloudflare-r2': 42e9 } }, { t: 1799172800, bytes: { 'cloudflare-r2': 61.3e9 } }];
+  boot.history = [{ id: 'r1', type: 'backup', trigger: 'schedule', status: 'success', message: 'ok', started: 1799172000, finished: 1799172800, bytesAdded: 5,
+    items: [{ id: 'container:plex', name: 'plex', status: 'success', message: '', bytesTotal: 2.5e9, bytesAdded: 3e6 },
+      { id: 'vm:<b>HA', name: '<b>HA', status: 'success', message: '', bytesTotal: 44.6e9, bytesAdded: 1.2e9 }] }];
+  const app = await start({ bootstrap: () => boot, stats: () => ({ bytes: 61.3e9, snapshots: 3, monthlyUsd: 0.95 }), checkUpdate: () => ({ update: {} }) });
+  const doc = app.window.document;
+  const chart = doc.querySelector('svg.lb-chart');
+  assert.ok(chart, 'there is a chart');
+  assert.match(chart.getAttribute('aria-label'), /Now 61\.3 GB/);
+  assert.ok(doc.querySelector('.lb-chart-line').getAttribute('d').split('L').length === 3, 'one line through the three points');
+  assert.match(app.text(), /100 GB/, 'the scale ends on a round figure');
+  const rows = Array.from(doc.querySelectorAll('.lb-usage tbody tr')).map((r) => Array.from(r.children).map((c) => c.textContent));
+  assert.deepEqual(rows, [['<b>HA', '', '44.6 GB', '1.2 GB'], ['plex', '', '2.5 GB', '3.0 MB']]);
+  assert.equal(doc.querySelector('.lb-usage b'), null, 'names are shown as text');
+  assert.equal(doc.querySelectorAll('.lb-folders table tbody tr').length, 3, 'the same figures can be read as a table');
+
+  chart.parentNode.dispatchEvent(new app.window.MouseEvent('mousemove', { clientX: 0 }));
+  assert.equal(doc.querySelector('.lb-chart-tip').hidden, false);
+  assert.match(doc.querySelector('.lb-chart-tip').textContent, /40\.0 GB/);
+  chart.parentNode.dispatchEvent(new app.window.MouseEvent('mouseleave'));
+  assert.equal(doc.querySelector('.lb-chart-tip').hidden, true);
+  app.close();
+});
+
+test('no storage card before the first backup, and a note instead of a line after only one', async () => {
+  const empty = await start({ bootstrap: () => configured(), stats: () => ({ bytes: 0, snapshots: 0, monthlyUsd: 0 }), checkUpdate: () => ({ update: {} }) });
+  assert.doesNotMatch(empty.text(), /What takes the space|Storage over time/);
+  assert.equal(empty.window.document.querySelector('svg.lb-chart'), null);
+  empty.close();
+
+  const boot = configured();
+  boot.usage = [{ t: 1799000000, bytes: { 'cloudflare-r2': 5e9 } }];
+  const one = await start({ bootstrap: () => boot, stats: () => ({ bytes: 5e9, snapshots: 1, monthlyUsd: 0 }), checkUpdate: () => ({ update: {} }) });
+  assert.match(one.text(), /appears once there is more than one backup/);
+  assert.equal(one.window.document.querySelector('.lb-chart-line'), null);
+  assert.ok(one.window.document.querySelector('circle.lb-chart-dot'));
+  one.close();
+});
+
+test('settings show the version and can check for updates by hand', async () => {
+  const boot = configured();
+  boot.version = '2026.12.28e';
+  boot.update = { current: '2026.12.28e', latest: '2026.12.28e', available: false, checked: Math.floor(Date.now() / 1000) - 7200, ok: true };
+  let answer = { current: '2026.12.28e', latest: '2026.12.28e', available: false, checked: Math.floor(Date.now() / 1000), ok: true };
+  const forced = [];
+  const app = await start({
+    bootstrap: () => boot,
+    stats: () => ({ bytes: 0, snapshots: 0, monthlyUsd: 0 }),
+    checkUpdate: (p) => { forced.push(!!p.force); return { update: answer }; },
+  });
+  await app.click('Settings');
+  assert.match(app.text(), /Lifeboat 2026\.12\.28e/);
+  assert.match(app.text(), /This is the latest version\. Checked/);
+  await app.click('Check for updates');
+  assert.equal(forced[forced.length - 1], true, 'a check by hand does not use the remembered answer');
+  assert.match(app.text(), /You have the latest version\./);
+
+  answer = Object.assign({}, answer, { ok: false });
+  await app.click('Check for updates');
+  assert.match(app.text(), /did not get an answer/);
+
+  answer = { current: '2026.12.28e', latest: '2027.01.05', available: true, checked: 1, ok: true };
+  await app.click('Check for updates');
+  assert.match(app.text(), /Lifeboat 2027\.01\.05 is available\. You have 2026\.12\.28e\./, 'the banner appears');
+  assert.match(app.text(), /Use the Update now button at the top/);
+  app.close();
+});

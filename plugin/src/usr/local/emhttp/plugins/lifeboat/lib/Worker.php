@@ -161,10 +161,37 @@ final class Worker
         } elseif ($run['status'] === 'success' && !empty($config['notify']['onSuccess'])) {
             $this->app->notifier->notify('normal', 'Backup finished', (string) $run['message']);
         }
+        if (in_array($run['status'], ['success', 'warning'], true) && !$this->app->cancelled()) {
+            $this->recordUsage($config, $run, $state);
+        }
         if ($trigger === 'schedule' && in_array($run['status'], ['success', 'warning'], true) && !$this->app->cancelled()) {
             $run['maintenance'] = $this->app->maintenance->runDue($config, $state, time());
         }
         return $run;
+    }
+
+    /**
+     * Notes how much each destination holds now, while the backup engine's index is still at hand.
+     * It is only for the storage chart, so a failure here is logged and nothing more.
+     *
+     * @param array<string,mixed> $config
+     * @param array<string,mixed> $run
+     */
+    private function recordUsage(array $config, array $run, JobState $state): void
+    {
+        $bytes = [];
+        foreach ($config['destinations'] as $destination) {
+            $id = (string) $destination['id'];
+            if (($run['destinations'][$id]['manifest'] ?? '') === '') {
+                continue;
+            }
+            try {
+                $bytes[$id] = $this->app->destinations->restic($destination, (string) $config['password'])->stats()['bytes'];
+            } catch (Throwable $e) {
+                $state->log("The size of {$destination['name']} could not be measured: {$e->getMessage()}");
+            }
+        }
+        $this->app->usage->record(time(), $bytes);
     }
 
     /**

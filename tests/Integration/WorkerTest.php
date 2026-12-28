@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 namespace Lifeboat\Tests\Integration;
 
+use Lifeboat\Api;
 use Lifeboat\App;
 use Lifeboat\Files;
 use Lifeboat\Journal;
@@ -41,6 +42,11 @@ final class WorkerTest extends TestCase
         self::assertSame('start orphan', $this->env->containers->calls[0] ?? '');
         self::assertSame('Lifeboat cleaned up after an interrupted job', $this->env->notifier->sent[0]['subject'] ?? '');
         self::assertSame('success', $this->env->app->history->all()[0]['status']);
+        $usage = $this->env->app->usage->all();
+        self::assertCount(1, $usage, 'what the backup takes up is noted for the storage chart');
+        self::assertGreaterThan(0, $usage[0]['bytes']['local']);
+        self::assertSame($usage, $this->env->app->usage->all());
+        self::assertSame($usage, (new Api($this->env->app))->handle('bootstrap', [])['usage']);
         self::assertTrue((new Journal($this->env->paths))->isEmpty());
         self::assertFileDoesNotExist($this->env->paths->cancelFile());
     }

@@ -27,6 +27,7 @@ final class App
     public readonly Notifier $notifier;
     public readonly Destinations $destinations;
     public readonly History $history;
+    public readonly Usage $usage;
     public readonly Schedule $schedule;
     public readonly Inventory $inventory;
     public readonly Maintenance $maintenance;
@@ -49,6 +50,7 @@ final class App
         $this->notifier = $notifier ?? new UnraidNotifier($this->runner);
         $this->destinations = new Destinations($this->paths, $this->providers, $engineRunner, $quickTimeout);
         $this->history = new History($this->paths);
+        $this->usage = new Usage($this->paths);
         $this->schedule = new Schedule($this->paths, $this->runner);
         $this->inventory = new Inventory($this->paths, $this->containers, $this->vms);
         $this->updater = new Updater($this->paths, $this->runner);
