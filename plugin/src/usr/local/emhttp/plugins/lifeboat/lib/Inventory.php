@@ -74,10 +74,15 @@ final class Inventory
     {
         $items = [];
         try {
-            foreach ($this->vms?->defined() ?? [] as $name) {
-                if (preg_match(Config::VM_NAME, $name) !== 1) {
-                    continue;
-                }
+            $names = $this->vms?->defined() ?? [];
+        } catch (Throwable) {
+            return []; // the VM service is off or not answering: there is nothing to offer
+        }
+        foreach ($names as $name) {
+            if (preg_match(Config::VM_NAME, $name) !== 1) {
+                continue;
+            }
+            try {
                 $bytes = 0;
                 $files = 0;
                 foreach ($this->vms->disks($name) as $disk) {
@@ -99,9 +104,9 @@ final class Inventory
                     'recommended' => false,
                     'sizeBytes' => $bytes,
                 ];
+            } catch (Throwable) {
+                continue; // one machine that cannot be read must not hide the others
             }
-        } catch (Throwable) {
-            // The VM service is off or not answering: there is nothing to offer.
         }
         return $items;
     }

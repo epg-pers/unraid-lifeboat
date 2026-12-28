@@ -19,6 +19,10 @@ use Throwable;
 final class VmSnapshots
 {
     public const SUFFIX = '.lifeboat-snapshot';
+    /** The overlay grows beside the disk while the backup runs; a full disk would pause the machine. */
+    private const MIN_FREE_BYTES = 1024 ** 3;
+    /** A merge that keeps failing is reported again once a day (the recovery pass runs every five minutes). */
+    private const REMIND_EVERY = 288;
 
     /** @var callable(string):void */
     private $log;
@@ -75,7 +79,15 @@ final class VmSnapshots
             foreach ($files as $disk) {
                 $overlay = $disk['source'] . self::SUFFIX;
                 if (file_exists($overlay)) {
-                    @unlink($overlay); // not in use: anything in use was merged above
+                    // Ours was merged above, but another machine sharing this disk may still depend on it.
+                    if ($this->inChain($overlay)) {
+                        throw new RuntimeException("$overlay is in use by another virtual machine, so no snapshot can be taken.");
+                    }
+                    @unlink($overlay);
+                }
+                $free = @disk_free_space(dirname($disk['source']));
+                if ($free !== false && $free < self::MIN_FREE_BYTES) {
+                    throw new RuntimeException('There is less than 1 GB free next to ' . $disk['source'] . ', which is not enough room for a snapshot.');
                 }
                 $overlays[$disk['target']] = $overlay;
                 $frozen[$disk['target']] = ['overlay' => $overlay, 'base' => $disk['source']];
@@ -94,7 +106,7 @@ final class VmSnapshots
         try {
             $paths = [];
             foreach ($files as $disk) {
-                array_push($paths, ...$this->vms->chain($disk['source']));
+                array_push($paths, ...$this->vms->chain($disk['source'], $disk['format']));
             }
             $nvram = self::nvram($xml);
             if ($nvram !== '' && is_file($nvram)) {
@@ -139,9 +151,9 @@ final class VmSnapshots
         }
         foreach ($frozen as $target => $disk) {
             if (($current[$target] ?? '') !== $disk['overlay']) {
-                // The snapshot was never taken, or is already merged.
-                if (is_file($disk['overlay']) && !in_array($disk['overlay'], $current, true)) {
-                    @unlink($disk['overlay']);
+                // The snapshot was never taken, or is already merged: the file is only removed once nothing depends on it.
+                if (is_file($disk['overlay']) && !$this->discard($disk['overlay'])) {
+                    $problems[] = "Another snapshot of this machine was taken while it was being backed up, so {$disk['overlay']} is now part of its disk and was left in place. Do not delete it.";
                 }
                 continue;
             }
@@ -153,7 +165,9 @@ final class VmSnapshots
             try {
                 ($this->log)("Merging the snapshot of $name");
                 $this->vms->merge($name, (string) $target, $disk['base']);
-                @unlink($disk['overlay']);
+                if (!$this->discard($disk['overlay'])) {
+                    throw new RuntimeException('the machine still depends on the snapshot file');
+                }
             } catch (Throwable $e) {
                 $pending = true;
                 $problems[] = "IMPORTANT: the snapshot could not be merged back ({$e->getMessage()}). The machine keeps working and still uses {$disk['overlay']}; do not delete that file. Lifeboat will try again.";
@@ -189,11 +203,42 @@ final class VmSnapshots
             $problems = $this->thaw($name, $frozen);
             if ($problems === []) {
                 $report[] = "The snapshot of $name left by an interrupted backup was merged.";
-            } elseif ($this->journal->vmRetried($name) === 1) {
-                $report[] = "$name: " . implode(' ', $problems); // said once, then retried quietly
+            } elseif ($this->journal->vmRetried($name) % self::REMIND_EVERY === 1) {
+                $report[] = "$name: " . implode(' ', $problems); // said now and once a day, retried quietly in between
             }
         }
         return $report;
+    }
+
+    /**
+     * Deletes an overlay, but only when no machine's disk depends on it.
+     */
+    private function discard(string $overlay): bool
+    {
+        if ($this->inChain($overlay)) {
+            return false;
+        }
+        @unlink($overlay);
+        return true;
+    }
+
+    /**
+     * True when any machine's disk is this file or depends on it. Anything that cannot be read counts as in use.
+     */
+    private function inChain(string $file): bool
+    {
+        try {
+            foreach ($this->vms->defined() as $machine) {
+                foreach ($this->vms->disks($machine) as $disk) {
+                    if ($disk['source'] === $file || ($disk['file'] && in_array($file, $this->vms->chain($disk['source'], $disk['format']), true))) {
+                        return true;
+                    }
+                }
+            }
+            return false;
+        } catch (Throwable) {
+            return true;
+        }
     }
 
     /**
@@ -219,7 +264,7 @@ final class VmSnapshots
             if (!$disk['file'] || !str_ends_with($disk['source'], self::SUFFIX)) {
                 continue;
             }
-            $chain = $this->vms->chain($disk['source']);
+            $chain = $this->vms->chain($disk['source'], $disk['format']);
             if (isset($chain[1])) {
                 $found[$disk['target']] = ['overlay' => $disk['source'], 'base' => $chain[1]];
             }

@@ -15,10 +15,10 @@ final class Config
 {
     public const VERSION = 1;
     public const MIN_PASSWORD_LENGTH = 12;
-    public const CONTAINER_NAME = '/^[A-Za-z0-9][A-Za-z0-9_.-]*$/';
+    public const CONTAINER_NAME = '/^[A-Za-z0-9][A-Za-z0-9_.-]*$/D';
     /** Virtual machine names may hold spaces. Commas are refused because they separate backup tags. */
-    public const VM_NAME = '/^[A-Za-z0-9][A-Za-z0-9 _.+()-]{0,63}$/';
-    public const FOLDER_ID = '/^[a-z0-9-]{1,40}$/';
+    public const VM_NAME = '/^[A-Za-z0-9][A-Za-z0-9 _.+()-]{0,63}$/D';
+    public const FOLDER_ID = '/^[a-z0-9-]{1,40}$/D';
 
     public function __construct(private readonly Paths $paths, private readonly Providers $providers)
     {

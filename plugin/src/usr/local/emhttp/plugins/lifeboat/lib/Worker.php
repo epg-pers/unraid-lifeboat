@@ -102,8 +102,8 @@ final class Worker
             $snapshots = new VmSnapshots($this->app->vms, $journal, static function (string $line): void {
             });
             $report = array_merge($report, $snapshots->recover());
-        } catch (Throwable $e) {
-            $report[] = 'A virtual machine snapshot could not be checked: ' . $e->getMessage();
+        } catch (Throwable) {
+            // The VM service is not answering. The entry stays in the journal and the next pass tries again.
         }
         if ($report !== []) {
             $this->app->notifier->notify('warning', 'Lifeboat cleaned up after an interrupted job', implode(' ', $report));

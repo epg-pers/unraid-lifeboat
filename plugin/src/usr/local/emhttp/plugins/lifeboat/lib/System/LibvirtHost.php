@@ -18,10 +18,7 @@ final class LibvirtHost implements VmHost
 
     public function defined(): array
     {
-        $result = $this->runner->run(['virsh', 'list', '--all', '--name'], [], null, null, self::QUICK);
-        if (!$result->ok()) {
-            return [];
-        }
+        $result = $this->must(['virsh', 'list', '--all', '--name'], 'Could not list the virtual machines');
         return array_values(array_filter(array_map('trim', explode("\n", $result->stdout)), static fn (string $n): bool => $n !== ''));
     }
 
@@ -32,9 +29,9 @@ final class LibvirtHost implements VmHost
 
     public function running(string $name): bool
     {
-        $result = $this->runner->run(['virsh', 'domstate', $name], [], null, null, self::QUICK);
+        $state = trim($this->must(['virsh', 'domstate', $name], 'Could not read the state of the virtual machine')->stdout);
         // A paused machine still has its disks open, so it is treated like a running one.
-        return $result->ok() && !in_array(trim($result->stdout), ['shut off', 'crashed', ''], true);
+        return !in_array($state, ['shut off', 'crashed'], true);
     }
 
     public function xml(string $name): string
@@ -50,30 +47,41 @@ final class LibvirtHost implements VmHost
 
     public function disks(string $name): array
     {
-        $result = $this->must(['virsh', 'domblklist', '--details', $name], 'Could not list the virtual disks');
-        return self::parseDisks($result->stdout);
+        // The current definition: for a running machine it names the images really in use.
+        return self::parseDisks($this->must(['virsh', 'dumpxml', $name], 'Could not list the virtual disks')->stdout);
     }
 
     /**
-     * @return list<array{target:string,source:string,file:bool}>
+     * @return list<array{target:string,source:string,file:bool,format:string}>
      */
-    public static function parseDisks(string $table): array
+    public static function parseDisks(string $xml): array
     {
+        $domain = @simplexml_load_string($xml);
+        if ($domain === false || !isset($domain->devices)) {
+            throw new RuntimeException('Could not read the virtual machine definition.');
+        }
         $disks = [];
-        foreach (explode("\n", $table) as $line) {
-            // Columns: type, device, target, source. Only the source may contain spaces.
-            if (preg_match('/^\s*(\S+)\s+(\S+)\s+(\S+)\s+(.+?)\s*$/', $line, $m) !== 1 || $m[2] !== 'disk' || $m[4] === '-') {
+        foreach ($domain->devices->disk as $disk) {
+            if ((string) $disk['device'] !== 'disk') {
+                continue; // CD and floppy drives
+            }
+            $file = (string) $disk['type'] === 'file';
+            $source = $file ? (string) ($disk->source['file'] ?? '') : (string) ($disk->source['dev'] ?? $disk->source['name'] ?? '');
+            $target = (string) ($disk->target['dev'] ?? '');
+            if ($target === '' || ($file && $source === '')) {
                 continue;
             }
-            $disks[] = ['target' => $m[3], 'source' => $m[4], 'file' => $m[1] === 'file'];
+            $format = strtolower((string) ($disk->driver['type'] ?? 'raw'));
+            $disks[] = ['target' => $target, 'source' => $source, 'file' => $file, 'format' => preg_match('/^[a-z0-9]+\z/', $format) === 1 ? $format : 'raw'];
         }
         return $disks;
     }
 
-    public function chain(string $file): array
+    public function chain(string $file, string $format): array
     {
-        // -U reads the image while a running machine has it open.
-        $result = $this->must(['qemu-img', 'info', '-U', '--backing-chain', '--output=json', $file], 'Could not read the virtual disk');
+        // The format is given, never probed: a guest could write a fake image header into a raw disk
+        // and name any file on the server as its "backing file". -U reads an image that is in use.
+        $result = $this->must(['qemu-img', 'info', '-U', '-f', $format, '--backing-chain', '--output=json', $file], 'Could not read the virtual disk');
         $files = [];
         foreach ((array) json_decode($result->stdout, true) as $image) {
             if (is_array($image) && isset($image['filename']) && is_string($image['filename'])) {
@@ -82,6 +90,11 @@ final class LibvirtHost implements VmHost
         }
         if ($files === []) {
             throw new RuntimeException("Could not read the virtual disk $file.");
+        }
+        foreach ($files as $member) {
+            if (!is_file($member) || is_link($member)) {
+                throw new RuntimeException("The virtual disk $file depends on $member, which is not an ordinary file.");
+            }
         }
         return $files;
     }
@@ -113,6 +126,15 @@ final class LibvirtHost implements VmHost
 
     public function merge(string $name, string $target, string $into): void
     {
+        // A merge whose command was killed carries on inside libvirt and then waits to be finished.
+        // Starting a second one would be refused for ever, so the old one is finished or dropped first.
+        $job = $this->runner->run(['virsh', 'blockjob', $name, $target, '--info'], [], null, null, self::QUICK);
+        if ($job->ok() && preg_match('/Block (Commit|Pull|Copy)/i', $job->stdout . $job->stderr) === 1) {
+            if ($this->runner->run(['virsh', 'blockjob', $name, $target, '--pivot'], [], null, null, self::QUICK * 5)->ok()) {
+                return;
+            }
+            $this->runner->run(['virsh', 'blockjob', $name, $target, '--abort'], [], null, null, self::QUICK * 5);
+        }
         $this->must(
             ['virsh', 'blockcommit', $name, $target, '--base', $into, '--active', '--pivot', '--wait'],
             'Could not merge the snapshot back into the virtual disk',

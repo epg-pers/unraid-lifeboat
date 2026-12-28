@@ -57,6 +57,14 @@ overlay is merged back into it (`blockcommit`, active, with pivot) and deleted.
 - The snapshot is taken without libvirt metadata, so it never appears in Unraid's snapshot list,
   and the merge names its base explicitly, so snapshots the user made are never flattened.
 - An image that already depends on other images (a user snapshot) is backed up with all of them.
+  The image format is taken from the machine's definition and never guessed from the file, so a
+  guest cannot name a file on the server as part of its own disk.
+- An overlay is only ever deleted after checking that no machine's disk depends on it. If the user
+  takes a snapshot of their own while the backup runs, the overlay has become part of the disk and
+  is left alone.
+- A merge that was cut off is finished, or dropped and started again, before a new one is tried.
+- If the machine list or a machine's state cannot be read, the item fails. It is never read as
+  "not here" or "not running".
 - A machine that is shut off is copied as it is. If it is started during the copy, the run reports
   that the copy may be unusable.
 - The overlay is written to the journal before the snapshot. If the worker dies, the recovery pass
@@ -64,6 +72,9 @@ overlay is merged back into it (`blockcommit`, active, with pivot) and deleted.
   permanent storage, and the next backup merges it before taking a new one.
 - If the machine is shut down while on the overlay, nothing can be merged until it runs again.
   The run says so and names the file, which must not be deleted.
+- A restore is refused when the machine's disks no longer match the backup (a snapshot taken
+  since, or different disk files), or when another running machine uses the same files: a
+  restored disk under a newer snapshot would destroy the machine.
 - Restoring shuts the machine down (forced after two minutes), moves the current disks aside,
   writes the backed-up ones as sparse files, registers the machine if it is missing, and starts it
   if it was running.
@@ -77,6 +88,10 @@ would leave the backup unable to find its storage, and the house without name lo
 always copied while running. As a second line of defence, after any container is stopped Lifeboat
 checks that every internet destination's host name still resolves; if not, the container is
 started again at once and copied while running.
+
+Restoring that container from an internet destination is refused while it is the server's DNS:
+its data cannot be replaced while it runs, and cannot be downloaded while it is stopped. Point
+Unraid at another DNS server for the restore.
 
 ## Rules the code keeps
 
@@ -138,6 +153,12 @@ only with a figure read from the provider's own pricing page, with the date and 
 - The freeze-through-the-guest-agent path has only been exercised by automated tests with a
   pretend libvirt. The live test machine has no agent.
 - A machine shut down while on its backup snapshot keeps using the overlay file until it next runs.
+- A virtual TPM's state is not part of a machine's backup unless it lives in the libvirt folder
+  that the definitions item covers. Where Unraid keeps it has not been checked.
+- Restoring an extra folder that is a whole share renames the share aside first, so Unraid briefly
+  shows a second share ending `.lifeboat-previous-<time>`.
+- Machines whose names hold characters outside letters, digits, spaces and `_ . + ( ) -` are not
+  offered for disk backup.
 - Restoring a virtual machine needs free space for the restored disks while the previous ones are
   moved aside.
 - A folder shared by two containers is backed up under both; deduplication makes the second copy free.

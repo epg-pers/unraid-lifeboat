@@ -6,13 +6,20 @@ namespace Lifeboat\System;
 
 interface VmHost
 {
-    /** @return list<string> names of defined virtual machines */
+    /**
+     * @return list<string> names of defined virtual machines
+     * @throws \RuntimeException when the list cannot be read: an empty answer must mean "none"
+     */
     public function defined(): array;
 
     /** Registers a virtual machine from a libvirt XML file. */
     public function define(string $xmlFile): void;
 
-    /** True while the machine is running or paused, which is when its disks are in use. */
+    /**
+     * True while the machine is running or paused, which is when its disks are in use.
+     *
+     * @throws \RuntimeException when its state cannot be read
+     */
     public function running(string $name): bool;
 
     /** The machine's saved definition, as libvirt XML. */
@@ -24,16 +31,17 @@ interface VmHost
     /**
      * The machine's hard disks. CD drives are left out.
      *
-     * @return list<array{target:string,source:string,file:bool}> file is false for a passed-through physical disk
+     * @return list<array{target:string,source:string,file:bool,format:string}> file is false for a passed-through physical disk
      */
     public function disks(string $name): array;
 
     /**
      * An image file followed by every image it depends on.
      *
+     * @param string $format the image's format as the machine's definition states it; never guessed from the file
      * @return list<string>
      */
-    public function chain(string $file): array;
+    public function chain(string $file, string $format): array;
 
     /** True when the guest agent answers, so filesystems can be paused for a clean snapshot. */
     public function agent(string $name): bool;

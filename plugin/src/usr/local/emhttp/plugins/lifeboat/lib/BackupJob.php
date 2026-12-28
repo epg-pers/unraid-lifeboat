@@ -253,19 +253,28 @@ final class BackupJob
         }
         $problems = [];
         try {
-            $record = $this->copyItem(array_merge($item, ['paths' => $frozen['paths']]), $config, $clients, $runId);
+            $absent = array_values(array_filter($frozen['paths'], static fn (string $p): bool => !is_file($p)));
+            // Part of a disk is no disk at all, so nothing is saved rather than something unusable.
+            $record = $absent === []
+                ? $this->copyItem(array_merge($item, ['paths' => $frozen['paths']]), $config, $clients, $runId)
+                : array_merge($failed, ['message' => 'Part of its disk is missing: ' . implode(', ', $absent) . '.']);
         } finally {
             // Whatever happened to the copy, the machine must not be left on its snapshot.
             $problems = $this->snapshots->thaw($name, $frozen['frozen']);
         }
-        if (!$frozen['wasRunning'] && $this->snapshots->startedMeanwhile($name)) {
-            $problems[] = 'The machine was started while it was being copied, so this copy may not be usable. It is copied again at the next backup.';
-            $record['partial'] = true;
+        if (!$frozen['wasRunning'] && $record['status'] !== 'failed' && $this->snapshots->startedMeanwhile($name)) {
+            // A copy of a disk that changed underneath it is worth nothing, and must not count towards removing older ones.
+            $record['status'] = 'failed';
+            $record['snapshots'] = [];
+            $record['message'] = 'The machine was started while it was being copied, so this copy was thrown away. It is copied again at the next backup.';
         }
         $record['manifest'] = ['vm' => ['xml' => $frozen['xml'], 'running' => $frozen['wasRunning'], 'autostart' => $frozen['autostart'], 'disks' => $frozen['disks']]];
         $warnings = array_merge($frozen['notes'], $problems);
         foreach ($warnings as $line) {
             $this->state->log("{$item['name']}: $line");
+        }
+        if ($record['status'] === 'failed') {
+            $this->state->log("{$item['name']}: {$record['message']}");
         }
         if ($warnings !== [] && $record['status'] === 'success') {
             $record['status'] = 'warning';

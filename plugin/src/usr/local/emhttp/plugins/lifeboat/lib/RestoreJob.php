@@ -204,6 +204,10 @@ final class RestoreJob
         }
         $exists = isset($live[$name]);
         $wasRunning = $exists && $live[$name]['running'];
+        if ($wasRunning && $restic->host() !== '' && Inventory::isNameserver($live[$name]['ip'], $this->paths->resolvConf)) {
+            throw new RuntimeException("$name provides this server's DNS, and its backup cannot be downloaded while it is stopped. "
+                . 'Set another DNS server under Settings, Network Settings for the moment, then restore it again.');
+        }
         if ($wasRunning) {
             $this->state->log("Stopping $name");
             $this->journal->stopped($name);
@@ -327,6 +331,7 @@ final class RestoreJob
         $wasRunning = $defined && $this->vms->running($name);
         // A machine registered earlier in this restore is new here, whatever the list says now.
         $fresh = !$defined || in_array($name, $this->registered, true);
+        $this->refuseUnsafeVmRestore($name, $defined, $item, $saved);
         try {
             if ($wasRunning) {
                 // Journalled before the machine is touched, so a killed restore starts it again.
@@ -347,6 +352,10 @@ final class RestoreJob
             $xml = (string) ($saved['xml'] ?? '');
             if ($xml === '') {
                 $notes[] = 'The disks are back, but the machine\'s settings were not in the backup. Add it again from the VMs tab and point it at these disks.';
+                return implode(' ', $notes);
+            }
+            if (preg_match('#<name>([^<]*)</name>#', $xml, $m) !== 1 || html_entity_decode($m[1], ENT_QUOTES | ENT_XML1) !== $name) {
+                $notes[] = 'The disks are back, but the saved settings belong to a machine with another name, so it was not registered.';
                 return implode(' ', $notes);
             }
             Files::ensureDir($stage);
@@ -370,15 +379,62 @@ final class RestoreJob
             return implode(' ', $notes);
         }
 
-        $current = array_column(array_filter($this->vms->disks($name), static fn (array $d): bool => $d['file']), 'source');
-        $missing = array_diff(array_values(array_map('strval', (array) ($saved['disks'] ?? []))), $current);
-        if ($missing !== []) {
-            $notes[] = 'This machine now uses different disk files. The restored disks are at ' . implode(', ', $missing) . '.';
-        }
-        if ($wasRunning && !$this->safeStartVm($name)) {
-            $notes[] = 'It could not be started again; see the details.';
+        if ($wasRunning) {
+            // Back in the journal until it runs again, so a restore killed right here still starts it.
+            $this->journal->restoring($key, true, [], []);
+            if (!$this->safeStartVm($name)) {
+                $notes[] = 'It could not be started again; see the details.';
+            }
+            $this->journal->restored($key);
         }
         return implode(' ', $notes);
+    }
+
+    /**
+     * Stops a restore that would put disks under a machine that no longer matches them.
+     * Mixing a restored disk with snapshot files made after the backup destroys the machine's data.
+     *
+     * @param array<string,mixed> $item
+     * @param array<mixed>        $saved the machine's entry in the manifest
+     */
+    private function refuseUnsafeVmRestore(string $name, bool $defined, array $item, array $saved): void
+    {
+        $paths = array_values(array_map('strval', (array) $item['paths']));
+        if ($defined) {
+            $wanted = array_values(array_map('strval', (array) ($saved['disks'] ?? [])));
+            $current = [];
+            foreach ($this->vms->disks($name) as $disk) {
+                if ($disk['file']) {
+                    $current[] = $disk['source'];
+                    // A disk that is not there, as on a rebuilt server, has nothing to be mixed with.
+                    foreach (is_file($disk['source']) ? $this->vms->chain($disk['source'], $disk['format']) : [] as $member) {
+                        if (!in_array($member, $paths, true)) {
+                            throw new RuntimeException("$name now depends on $member, which is not in this backup: its disks have changed since. "
+                                . (str_ends_with($member, VmSnapshots::SUFFIX)
+                                    ? 'Start the machine and wait a few minutes for Lifeboat to merge that snapshot, then restore again.'
+                                    : 'Remove the machine\'s snapshots first, or delete the machine and restore it whole.'));
+                        }
+                    }
+                }
+            }
+            sort($current);
+            sort($wanted);
+            if ($wanted !== [] && $current !== $wanted) {
+                throw new RuntimeException("$name now uses different disk files (" . implode(', ', $current) . ') from the ones in this backup ('
+                    . implode(', ', $wanted) . '). Point it back at them, or delete the machine and restore it whole.');
+            }
+        }
+        foreach ($this->vms->defined() as $other) {
+            if ($other === $name || !$this->vms->running($other)) {
+                continue;
+            }
+            foreach ($this->vms->disks($other) as $disk) {
+                $uses = $disk['file'] && is_file($disk['source']) ? $this->vms->chain($disk['source'], $disk['format']) : [];
+                if (array_intersect($uses, $paths) !== []) {
+                    throw new RuntimeException("The running machine $other uses the same disk files. Shut it down first, then restore again.");
+                }
+            }
+        }
     }
 
     private function safeStartVm(string $name): bool

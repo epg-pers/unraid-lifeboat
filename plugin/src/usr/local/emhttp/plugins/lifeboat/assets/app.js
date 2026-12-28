@@ -137,18 +137,27 @@
       const cancel = el('button', { type: 'button', class: 'lb-btn lb-btn-secondary', onclick: function () { close(null); } }, 'Cancel');
       const choose = el('button', { type: 'button', class: 'lb-btn lb-btn-primary', disabled: true }, 'Back up this folder');
       let current = null;
-      choose.addEventListener('click', function () { if (current && current.selectable) close(current.path); });
+      let asked = 0;
+      choose.addEventListener('click', function () { if (current && current.selectable && !choose.disabled) close(current.path); });
       const row = function (label, path) {
         return el('button', { type: 'button', class: 'lb-browse-row', onclick: function () { open(path); } }, label);
       };
       const open = async function (path) {
+        // Only the newest request counts, and nothing can be chosen while it is on its way.
+        const mine = ++asked;
         status.textContent = 'Opening…';
+        choose.disabled = true;
+        let answer;
         try {
-          current = await api('browse', { path: path });
+          answer = await api('browse', { path: path });
         } catch (e) {
+          if (mine !== asked) return;
           status.textContent = e.message;
+          choose.disabled = !(current && current.selectable);
           return;
         }
+        if (mine !== asked) return;
+        current = answer;
         where.textContent = current.path;
         choose.disabled = !current.selectable;
         status.textContent = current.selectable ? (current.folders.length === 0 ? 'No folders inside this one.' : '') : 'Open a share or pool, then choose a folder inside it.';
@@ -426,15 +435,19 @@
         el('button', { type: 'button', class: 'lb-link', onclick: all(true) }, 'Select all'),
         el('button', { type: 'button', class: 'lb-link', onclick: all(false) }, 'Select none')),
       el('div', { class: 'lb-items' }, rows),
-      el('div', { class: 'lb-row' }, button('+ Add a folder', async function () {
+      // A plain button: it must stay enabled while the dialog is open, so focus can return to it.
+      el('div', { class: 'lb-row' }, el('button', { type: 'button', class: 'lb-btn lb-btn-secondary', onclick: async function () {
         const path = await folderDialog();
         if (!path) return;
         const taken = Object.keys(items).filter(function (id) { return id.indexOf('folder:') === 0 && items[id].paths[0] === path; });
-        if (taken.length > 0) throw new Error('That folder is already in the list.');
+        if (taken.length > 0) {
+          toast('That folder is already in the list.', 'error');
+          return;
+        }
         const added = U.folderItem(path, Object.keys(items));
         items[added.id] = added.item;
         render();
-      }, 'secondary'),
+      } }, '+ Add a folder'),
       el('span', { class: 'lb-help', text: 'Back up any other folder on this server, such as documents or the backups another program writes.' })));
   }
 

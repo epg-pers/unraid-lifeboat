@@ -250,19 +250,158 @@ final class VmAndFolderTest extends TestCase
         self::assertFileExists($overlay);
     }
 
-    public function testAMachineStartedDuringItsCopyIsFlagged(): void
+    public function testACopyOfAMachineStartedMeanwhileIsThrownAway(): void
     {
         $vm = $this->env->machine('late', 'disk', false);
+        $dir = $this->env->container('app', ['f' => 'x']);
         $this->env->runner->onRun = function (array $argv) use ($vm): void {
             if (in_array('backup', $argv, true) && in_array($vm['disk'], $argv, true)) {
                 $this->env->vms->machines['late']['running'] = true;
             }
         };
-        $config = $this->env->config(['vm:late' => ['enabled' => true]]);
+        $config = $this->env->config(['vm:late' => ['enabled' => true], 'container:app' => ['enabled' => true, 'mode' => 'live', 'paths' => [$dir]]]);
         $run = $this->backup($config);
         self::assertSame('warning', $run['status']);
+        self::assertSame('failed', $run['items'][0]['status']);
         self::assertStringContainsString('started while it was being copied', $run['items'][0]['message']);
-        self::assertTrue($this->manifest($config)['items'][0]['partial']);
+        self::assertSame(['container:app'], array_column($this->manifest($config)['items'], 'id'), 'a disk that changed underneath its copy is not offered for restore');
+    }
+
+    public function testASnapshotTakenOnTopOfOursIsNeverPulledOutFromUnderIt(): void
+    {
+        $vm = $this->env->machine('ha', 'disk');
+        $overlay = $vm['disk'] . VmSnapshots::SUFFIX;
+        $userSnapshot = $vm['disk'] . '.user-snapshot';
+        $this->env->runner->onRun = function (array $argv) use ($vm, $userSnapshot): void {
+            if (in_array('backup', $argv, true) && in_array($vm['disk'], $argv, true)) {
+                // The user presses "snapshot" in Unraid while the upload is running.
+                $this->env->vms->snapshot('ha', ['hdc' => $userSnapshot], false);
+            }
+        };
+        $run = $this->backup($this->env->config(['vm:ha' => ['enabled' => true]]));
+        self::assertSame('warning', $run['status']);
+        self::assertStringContainsString('left in place', $run['items'][0]['message']);
+        self::assertFileExists($overlay, 'the machine\'s disk now depends on this file');
+        self::assertSame($userSnapshot, $this->env->vms->machines['ha']['disks']['hdc']);
+        self::assertNotContains('merge ha hdc', $this->env->vms->calls);
+        self::assertTrue((new Journal($this->env->paths))->isEmpty(), 'there is nothing left for Lifeboat to do');
+
+        // Restoring the older disk under the newer snapshot would destroy the machine, so it is refused.
+        $this->env->vms->calls = [];
+        $result = $this->restore($this->env->app->config->load(), ['items' => ['vm:ha']]);
+        self::assertSame('failed', $result['status']);
+        self::assertStringContainsString('its disks have changed', $result['items'][0]['message']);
+        self::assertSame([], $this->env->vms->calls, 'the machine is not even stopped');
+        self::assertSame('disk', file_get_contents($vm['disk']));
+    }
+
+    public function testEveryDiskOfAMachineIsSnapshottedTogetherAndMerged(): void
+    {
+        $vm = $this->env->machine('two', 'system');
+        $second = dirname($vm['disk']) . '/vdisk2.qcow2';
+        file_put_contents($second, 'data');
+        $this->env->vms->machines['two']['disks']['hdd'] = $second;
+        $this->env->vms->formats[$second] = 'qcow2';
+        $config = $this->env->config(['vm:two' => ['enabled' => true]]);
+        $run = $this->backup($config);
+        self::assertSame('success', $run['status'], $run['message']);
+        self::assertSame(['snapshot two quiesced', 'merge two hdc', 'merge two hdd'], $this->env->vms->calls);
+        self::assertSame([$vm['disk'], $second, $vm['nvram']], $this->manifest($config)['items'][0]['paths']);
+        self::assertSame(['hdc' => $vm['disk'], 'hdd' => $second], $this->env->vms->machines['two']['disks']);
+        self::assertSame([], glob(dirname($vm['disk']) . '/*' . VmSnapshots::SUFFIX) ?: []);
+        self::assertContains([$vm['disk'], 'raw'], $this->env->vms->chainCalls, 'the format comes from the definition');
+        self::assertContains([$second, 'qcow2'], $this->env->vms->chainCalls);
+    }
+
+    public function testAMachineShutDownDuringItsCopyIsMergedOnceItRunsAgain(): void
+    {
+        $vm = $this->env->machine('ha', 'disk');
+        $overlay = $vm['disk'] . VmSnapshots::SUFFIX;
+        $this->env->runner->onRun = function (array $argv) use ($vm, $overlay): void {
+            if (in_array('backup', $argv, true) && in_array($vm['disk'], $argv, true)) {
+                file_put_contents($overlay, ' +last words', FILE_APPEND);
+                $this->env->vms->machines['ha']['running'] = false;
+            }
+        };
+        $run = $this->backup($this->env->config(['vm:ha' => ['enabled' => true]]));
+        $this->env->runner->onRun = null;
+        self::assertSame('warning', $run['status']);
+        self::assertStringContainsString('shut down during its backup', $run['items'][0]['message']);
+        self::assertFileExists($overlay);
+        self::assertFalse((new Journal($this->env->paths))->isEmpty(), 'it is remembered until it can be merged');
+
+        self::assertSame([], $this->snapshots()->recover(), 'nothing can be done while it is off');
+        self::assertFileExists($overlay);
+        $this->env->vms->machines['ha']['running'] = true;
+        self::assertCount(1, $this->snapshots()->recover());
+        self::assertSame('disk +last words', file_get_contents($vm['disk']));
+        self::assertFileDoesNotExist($overlay);
+        self::assertTrue((new Journal($this->env->paths))->isEmpty());
+    }
+
+    public function testASnapshotFileAnotherMachineDependsOnIsNotDeleted(): void
+    {
+        // Two definitions share one disk. The first was shut down while still on Lifeboat's overlay.
+        $vm = $this->env->machine('gpu', 'disk', false);
+        $overlay = $vm['disk'] . VmSnapshots::SUFFIX;
+        file_put_contents($overlay, 'writes of the first machine');
+        $this->env->vms->backing[$overlay] = $vm['disk'];
+        $this->env->vms->machines['gpu']['disks']['hdc'] = $overlay;
+        $this->env->vms->add('vnc', ['hdc' => $vm['disk']], true);
+
+        $run = $this->backup($this->env->config(['vm:vnc' => ['enabled' => true]]));
+        self::assertSame('failed', $run['items'][0]['status']);
+        self::assertStringContainsString('in use by another virtual machine', $run['items'][0]['message']);
+        self::assertSame('writes of the first machine', file_get_contents($overlay));
+    }
+
+    public function testDisksUsedByAnotherRunningMachineAreNotReplaced(): void
+    {
+        $vm = $this->env->machine('gpu', 'v1', false);
+        $config = $this->env->config(['vm:gpu' => ['enabled' => true]]);
+        self::assertSame('success', $this->backup($config)['status']);
+        $this->env->vms->add('vnc', ['hdc' => $vm['disk']], true);
+        file_put_contents($vm['disk'], 'v2');
+
+        $result = $this->restore($config, ['items' => ['vm:gpu']]);
+        self::assertSame('failed', $result['status']);
+        self::assertStringContainsString('running machine vnc uses the same disk files', $result['items'][0]['message']);
+        self::assertSame('v2', file_get_contents($vm['disk']));
+    }
+
+    public function testNothingIsReplacedWhenTheMachinesCannotBeListed(): void
+    {
+        $vm = $this->env->machine('ha', 'v1');
+        $config = $this->env->config(['vm:ha' => ['enabled' => true]]);
+        self::assertSame('success', $this->backup($config)['status']);
+        file_put_contents($vm['disk'], 'v2');
+        $this->env->vms->calls = [];
+
+        // Not answering must never be read as "this machine does not exist here".
+        $this->env->vms->down = true;
+        $result = $this->restore($config, ['items' => ['vm:ha']]);
+        self::assertSame('failed', $result['status']);
+        self::assertSame('v2', file_get_contents($vm['disk']));
+        self::assertSame([], $this->env->vms->calls);
+        self::assertSame([], array_filter($this->env->app->inventory->items()['items'], static fn (array $i): bool => $i['type'] === 'vm'));
+
+        $run = $this->backup($config);
+        self::assertSame('failed', $run['items'][0]['status']);
+        self::assertSame('v2', file_get_contents($vm['disk']));
+    }
+
+    public function testAMachineWithPartOfItsDiskMissingIsNotSavedAsIfWhole(): void
+    {
+        $vm = $this->env->machine('ha', 'top', false);
+        $base = $vm['disk'] . '.base';
+        file_put_contents($base, 'base');
+        $this->env->vms->backing[$vm['disk']] = $base;
+        $this->env->runner->onRun = null;
+        $config = $this->env->config(['vm:ha' => ['enabled' => true]]);
+        self::assertSame([$vm['disk'], $base, $vm['nvram']], (function () use ($config): array {
+            $this->backup($config);
+            return $this->manifest($config)['items'][0]['paths'];
+        })(), 'a disk made of several images is saved with all of them');
     }
 
     public function testAMachineThatNoLongerExistsFails(): void

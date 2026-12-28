@@ -474,12 +474,14 @@ test('the folder chooser can be cancelled and reports a folder it cannot open', 
     browse: (p) => { if (p.path) throw new Error('That folder cannot be opened.'); return { path: '/mnt', parent: null, selectable: false, folders: ['gone'] }; },
   });
   await app.click('Settings');
+  Array.from(app.window.document.querySelectorAll('button')).find((b) => b.textContent === '+ Add a folder').focus();
   await app.click('+ Add a folder');
   await app.click('gone');
   assert.match(app.window.document.querySelector('.lb-dialog').textContent, /cannot be opened/);
   await app.click('Cancel');
   assert.equal(app.window.document.querySelector('.lb-dialog'), null);
   assert.doesNotMatch(app.text(), /Folder \/mnt/);
+  assert.equal(app.window.document.activeElement.textContent, '+ Add a folder', 'the keyboard goes back to where it was');
   app.close();
 });
 
