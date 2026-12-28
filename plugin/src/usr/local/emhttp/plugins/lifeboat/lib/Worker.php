@@ -37,8 +37,13 @@ final class Worker
             }
             return self::EXIT_OK;
         }
+        if ($command === 'measure') {
+            // Started by the web page to size the folders it is showing; needs no job lock.
+            $this->app->folderSizes->measureWaiting();
+            return self::EXIT_OK;
+        }
         if (!in_array($command, ['backup', 'restore', 'recover'], true)) {
-            fwrite(STDERR, "Usage: lifeboat-worker backup|restore|recover|watchdog|schedule [--trigger manual|schedule] [--request FILE]\n");
+            fwrite(STDERR, "Usage: lifeboat-worker backup|restore|recover|watchdog|schedule|measure [--trigger manual|schedule] [--request FILE]\n");
             return self::EXIT_FAILED;
         }
 

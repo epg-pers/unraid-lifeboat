@@ -195,3 +195,4 @@
 #lifeboat-app .lb-table .lb-num { text-align: right; white-space: nowrap; font-variant-numeric: tabular-nums; width: 1%; padding-left: 16px; }
 #lifeboat-app .lb-usage tbody th { font-weight: 600; width: 30%; overflow-wrap: anywhere; }
 .lb-usage-bar span { display: block; height: 8px; border-radius: 4px; background: var(--lb-data); }
+.lb-size { opacity: 0.75; white-space: nowrap; }

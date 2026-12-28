@@ -28,6 +28,7 @@ final class App
     public readonly Destinations $destinations;
     public readonly History $history;
     public readonly Usage $usage;
+    public readonly FolderSizes $folderSizes;
     public readonly Schedule $schedule;
     public readonly Inventory $inventory;
     public readonly Maintenance $maintenance;
@@ -51,6 +52,7 @@ final class App
         $this->destinations = new Destinations($this->paths, $this->providers, $engineRunner, $quickTimeout);
         $this->history = new History($this->paths);
         $this->usage = new Usage($this->paths);
+        $this->folderSizes = new FolderSizes($this->paths, $this->runner);
         $this->schedule = new Schedule($this->paths, $this->runner);
         $this->inventory = new Inventory($this->paths, $this->containers, $this->vms);
         $this->updater = new Updater($this->paths, $this->runner);

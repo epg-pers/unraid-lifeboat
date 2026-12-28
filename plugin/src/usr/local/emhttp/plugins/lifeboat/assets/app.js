@@ -9,7 +9,7 @@
   const CSRF = root.dataset.csrf || '';
   const API = root.dataset.api || '/plugins/lifeboat/api.php';
   const WEEKDAYS = ['Sunday', 'Monday', 'Tuesday', 'Wednesday', 'Thursday', 'Friday', 'Saturday'];
-  const S = { boot: null, tab: 'dashboard', mode: 'main', wizard: null, restore: null, settings: null, stats: {}, statsPending: {}, statsRound: 0, updateAsked: false, updating: '', screen: '', kit: null, showLog: false, polling: null, loadError: '' };
+  const S = { boot: null, tab: 'dashboard', mode: 'main', wizard: null, restore: null, settings: null, stats: {}, statsPending: {}, statsRound: 0, sizes: {}, sizeWanted: {}, sizeLoop: false, sizeRounds: 0, updateAsked: false, updating: '', screen: '', kit: null, showLog: false, polling: null, loadError: '' };
 
   // ---------- plumbing ----------
 
@@ -59,6 +59,60 @@
     });
     for (let i = 2; i < arguments.length; i++) append(node, arguments[i]);
     return node;
+  }
+
+  // ---------- folder sizes ----------
+
+  /** A place where a folder's size appears once it is known. */
+  function sizeTag(path) {
+    const text = U.sizeText(S.sizes[path]);
+    return el('span', { class: 'lb-size', 'data-lb-size': path, text: text ? ' · ' + text : '' });
+  }
+
+  function showSizes() {
+    Array.prototype.forEach.call(root.querySelectorAll('[data-lb-size]'), function (node) {
+      const text = U.sizeText(S.sizes[node.getAttribute('data-lb-size')]);
+      node.textContent = text ? ' · ' + text : '';
+    });
+  }
+
+  /**
+   * Asks how big some folders are. The server measures in the background, so this asks
+   * again every few seconds until none is still being measured. Never an error to the
+   * person: a size is a convenience.
+   */
+  function askSizes(paths) {
+    paths.forEach(function (p) {
+      // A folder whose size could not be had is tried again when it is next shown.
+      if (!S.sizes[p] || (S.sizes[p].state === 'failed' && !S.sizeWanted[p])) {
+        S.sizes[p] = { state: 'waiting', bytes: null };
+        S.sizeWanted[p] = true;
+        S.sizeRounds = 0;
+      }
+    });
+    showSizes();
+    // One loop at a time, including while a request is on its way.
+    if (S.sizeLoop || Object.keys(S.sizeWanted).length === 0) return;
+    S.sizeLoop = true;
+    const giveUp = function (list) { list.forEach(function (p) { S.sizes[p] = { state: 'failed', bytes: null }; delete S.sizeWanted[p]; }); };
+    const round = async function () {
+      const wanted = Object.keys(S.sizeWanted);
+      try {
+        const sizes = (await api('folderSizes', { paths: wanted })).sizes || {};
+        wanted.forEach(function (p) {
+          S.sizes[p] = sizes[p] || { state: 'failed', bytes: null };
+          if (S.sizes[p].state !== 'waiting') delete S.sizeWanted[p];
+        });
+      } catch {
+        giveUp(wanted);
+      }
+      S.sizeRounds++;
+      // After twenty minutes, stop rather than leave "measuring" on the page for good.
+      if (S.sizeRounds >= 400) giveUp(Object.keys(S.sizeWanted));
+      showSizes();
+      if (Object.keys(S.sizeWanted).length > 0) setTimeout(round, 3000); else S.sizeLoop = false;
+    };
+    setTimeout(round, 0);
   }
 
   function day(unix) {
@@ -441,6 +495,7 @@
   function selectionList(items, onChange) {
     const inventory = {};
     S.boot.items.forEach(function (i) { inventory[i.id] = i; });
+    const folderPaths = [];
     const rows = Object.keys(items).map(function (id) {
       const item = items[id];
       const info = inventory[id] || missingItem(id, item);
@@ -466,18 +521,25 @@
         allPaths.length === 0 ? el('p', { class: 'lb-help', text: 'This container stores nothing outside itself. Only its image can be saved.' }) : null,
         allPaths.map(function (path) {
           const state = { on: item.paths.indexOf(path) !== -1 };
-          return check(state, 'on', path, (info.otherPaths || []).indexOf(path) !== -1 ? 'Shared or media folder. Usually large; leave off unless you need it.' : '', function () {
+          const row = check(state, 'on', path, (info.otherPaths || []).indexOf(path) !== -1 ? 'Shared or media folder. Usually large; leave off unless you need it.' : '', function () {
             item.paths = state.on ? item.paths.concat([path]) : item.paths.filter(function (p) { return p !== path; });
             details.querySelector('summary').textContent = summary();
             onChange();
           });
+          row.querySelector('span > span').appendChild(sizeTag(path));
+          return row;
         })) : null;
+      // Measured when the list is opened, not for every container on the page.
+      if (details && allPaths.length > 0) {
+        details.addEventListener('toggle', function () { if (details.open) askSizes(allPaths); });
+      }
+      if (isFolder && item.paths[0]) folderPaths.push(item.paths[0]);
       return el('div', { class: 'lb-item' + (item.gone ? ' lb-item-gone' : '') },
         el('label', { class: 'lb-item-main' },
           el('input', { type: 'checkbox', checked: item.enabled, 'aria-label': 'Back up ' + info.name, onchange: function (e) { item.enabled = e.target.checked; onChange(); } }),
           el('span', { class: 'lb-item-text' },
             el('strong', {}, info.name, info.running ? el('span', { class: 'lb-running', text: 'running' }) : null),
-            el('span', { class: 'lb-help', text: detail }))),
+            el('span', { class: 'lb-help' }, detail, isFolder && item.paths[0] ? sizeTag(item.paths[0]) : null))),
         isContainer ? el('div', { class: 'lb-item-side' },
           select(item, 'mode', [['stop', 'Stop while copying (safest)'], ['live', 'Keep running']], onChange)) : null,
         isFolder ? el('div', { class: 'lb-item-side' },
@@ -487,6 +549,7 @@
           } }, 'Remove')) : null,
         details);
     });
+    if (folderPaths.length > 0) setTimeout(function () { askSizes(folderPaths); }, 0);
     const counter = el('p', { class: 'lb-help' });
     const update = function () {
       const n = Object.keys(items).filter(function (id) { return items[id].enabled; }).length;

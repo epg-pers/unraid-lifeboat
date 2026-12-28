@@ -103,6 +103,10 @@ const restoreItems = [
 const answers = {
   stats: { bytes: 61300000000, snapshots: 142, monthlyUsd: 0.77 },
   checkUpdate: { update: { current: '2027.01.10', latest: '2027.01.10', available: false, checked: NOW - 5400, ok: true } },
+  folderSizes: { sizes: {
+    '/mnt/user/appdata/jellyfin': { state: 'done', bytes: 3900000000 }, '/mnt/user/media': { state: 'done', bytes: 1840000000000 },
+    '/mnt/user/appdata/printer-cam': { state: 'done', bytes: 2500000 }, '/mnt/user/documents': { state: 'done', bytes: 6400000000 },
+  } },
   runs: { runs: [0, 1, 2, 3, 5, 6, 13].map((d) => ({ snapshot: 'abcdef12' + d, time: NOW - d * DAY - 23400 })) },
   run: { created: '', hostname: 'tower', unraidVersion: '7.2.2', items: restoreItems },
   job: { job: null },

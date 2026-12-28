@@ -643,3 +643,96 @@ test('settings show the version and can check for updates by hand', async () => 
   assert.equal(app.window.document.activeElement.textContent, 'Check for updates', 'the keyboard stays on the button although a banner appeared above it');
   app.close();
 });
+
+test('folder sizes are asked for when a container is opened, and fill in when measured', async () => {
+  const boot = configured();
+  const plex = boot.items.find((i) => i.id === 'container:plex');
+  plex.dataPaths = ['/mnt/user/appdata/plex'];
+  plex.otherPaths = ['/mnt/user/<i>media'];
+  boot.config.items['container:plex'] = { enabled: true, mode: 'stop', paths: ['/mnt/user/appdata/plex'], excludes: [], image: 'auto' };
+  boot.config.items['folder:docs'] = { enabled: true, mode: 'live', name: 'docs', paths: ['/mnt/user/docs'], excludes: [] };
+  let round = 0;
+  const app = await start({
+    bootstrap: () => boot,
+    stats: () => ({ bytes: 0, snapshots: 0, monthlyUsd: 0 }),
+    checkUpdate: () => ({ update: {} }),
+    folderSizes: (p) => {
+      round++;
+      const sizes = {};
+      p.paths.forEach((path) => {
+        if (path === '/mnt/user/docs') sizes[path] = { state: 'done', bytes: 6.4e9 };
+        else if (path === '/mnt/user/<i>media') sizes[path] = round < 3 ? { state: 'waiting', bytes: null } : { state: 'done', bytes: 812e9 };
+        else sizes[path] = { state: 'done', bytes: 3.9e9 };
+      });
+      return { sizes };
+    },
+  });
+  await app.click('Settings');
+  await app.settle();
+  const asked = () => app.calls.filter((c) => c.action === 'folderSizes');
+  assert.deepEqual(asked().map((c) => c.payload.paths), [['/mnt/user/docs']], 'only the extra folder is measured up front, not every container');
+  assert.match(app.text(), /Folder \/mnt\/user\/docs · 6\.4 GB/);
+
+  const details = Array.from(app.window.document.querySelectorAll('details.lb-folders')).find((d) => /appdata\/plex/.test(d.textContent));
+  details.open = true;
+  details.dispatchEvent(new app.window.Event('toggle'));
+  assert.match(details.textContent, /appdata\/plex · measuring…/, 'something is shown at once');
+  await app.settle();
+  assert.match(details.textContent, /\/mnt\/user\/appdata\/plex · 3\.9 GB/);
+  assert.match(details.textContent, /media · measuring…/);
+  assert.equal(details.querySelector('i'), null, 'folder names are shown as text');
+  assert.deepEqual(asked()[1].payload.paths, ['/mnt/user/appdata/plex', '/mnt/user/<i>media']);
+
+  await new Promise((resolve) => setTimeout(resolve, 3200));
+  assert.match(details.textContent, /media · 812 GB/, 'asked again until the slow folder is measured');
+  assert.deepEqual(asked()[2].payload.paths, ['/mnt/user/<i>media'], 'only what is still being measured is asked for again');
+  const count = asked().length;
+  await new Promise((resolve) => setTimeout(resolve, 3200));
+  assert.equal(asked().length, count, 'and then it stops asking');
+  app.close();
+});
+
+test('folder sizes that cannot be fetched say so quietly', async () => {
+  const boot = configured();
+  boot.config.items['folder:docs'] = { enabled: true, mode: 'live', name: 'docs', paths: ['/mnt/user/docs'], excludes: [] };
+  const app = await start({ bootstrap: () => boot, stats: () => ({ bytes: 0, snapshots: 0, monthlyUsd: 0 }), checkUpdate: () => ({ update: {} }) });
+  await app.click('Settings');
+  assert.match(app.text(), /Folder \/mnt\/user\/docs · size unknown/);
+  assert.equal(app.window.document.querySelector('.lb-toast-error, .lb-toast.lb-bad'), null, 'no error is raised for a missing size');
+  app.close();
+});
+
+test('redrawing the list while sizes are being fetched does not start a second round of asking', async () => {
+  const boot = configured();
+  boot.config.items['folder:docs'] = { enabled: true, mode: 'live', name: 'docs', paths: ['/mnt/user/docs'], excludes: [] };
+  let release;
+  let answers = 0;
+  const app = await start({
+    bootstrap: () => boot,
+    stats: () => ({ bytes: 0, snapshots: 0, monthlyUsd: 0 }),
+    checkUpdate: () => ({ update: {} }),
+    folderSizes: () => new Promise((resolve) => { release = () => { answers++; resolve({ sizes: answers === 1 ? {} : { '/mnt/user/docs': { state: 'done', bytes: 1e9 } } }); }; }),
+  });
+  await app.click('Settings');
+  await app.settle();
+  const asked = () => app.calls.filter((c) => c.action === 'folderSizes').length;
+  assert.equal(asked(), 1);
+  // Redrawn twice while the answer is still on its way.
+  await app.click('Dashboard');
+  await app.click('Settings');
+  await app.settle();
+  assert.equal(asked(), 1, 'still one request');
+  release();
+  await app.settle();
+  assert.match(app.text(), /docs · size unknown/, 'a folder the server says nothing about');
+
+  // Shown again: tried again, since the first failure may have been passing.
+  await app.click('Dashboard');
+  await app.click('Settings');
+  await app.settle();
+  assert.equal(asked(), 2);
+  release();
+  await app.settle();
+  assert.match(app.text(), /docs · 1\.0 GB/);
+  app.close();
+});

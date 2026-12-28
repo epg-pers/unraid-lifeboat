@@ -176,3 +176,14 @@ test('itemUsage: size from the newest good backup, new data summed over the back
   assert.deepEqual(U.itemUsage([]), { rows: [], backups: 0 });
   assert.deepEqual(U.itemUsage(undefined), { rows: [], backups: 0 });
 });
+
+test('sizeText: says what is known about a folder', () => {
+  assert.equal(U.sizeText(undefined), '');
+  assert.equal(U.sizeText({ state: 'done', bytes: 2.5e9 }), '2.5 GB');
+  assert.equal(U.sizeText({ state: 'done', bytes: 0 }), '0 B');
+  assert.equal(U.sizeText({ state: 'waiting', bytes: null }), 'measuring…');
+  assert.equal(U.sizeText({ state: 'waiting', bytes: 5e9 }), '5.0 GB', 'an older figure stays while it is measured again');
+  assert.match(U.sizeText({ state: 'slow', bytes: null }), /too large/);
+  assert.match(U.sizeText({ state: 'missing', bytes: null }), /no longer exists/);
+  assert.equal(U.sizeText({ state: 'failed', bytes: null }), 'size unknown');
+});
