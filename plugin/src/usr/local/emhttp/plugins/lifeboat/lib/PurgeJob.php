@@ -41,6 +41,9 @@ final class PurgeJob
      */
     public function run(array $config, string $id, string $itemId, string $folder): array
     {
+        if (Config::itemType($itemId) !== 'container') {
+            throw new \InvalidArgumentException('Only a folder of a container can be removed from existing backups.');
+        }
         $started = time();
         $changed = 0;
         $notes = [];
@@ -112,6 +115,7 @@ final class PurgeJob
         $entries = [];
         $finished = [];   // runs with an index that does not list the folder
         $pointedAt = [];  // run => copy id => how many of the run's indexes point at it
+        $unsure = [];     // runs whose indexes cannot all be matched to a copy
         foreach ($indexes as $n => $index) {
             if (($this->cancelled)()) {
                 return;
@@ -130,6 +134,10 @@ final class PurgeJob
             }
             $copy = (string) ($doc['items'][$at]['snapshot'] ?? '');
             $pointedAt[$run][$copy] = ($pointedAt[$run][$copy] ?? 0) + 1;
+            if (!isset($have[$copy])) {
+                // An index that names a copy in a way this cannot match (a shortened id, or none): nothing of that backup is tidied away.
+                $unsure[$run] = true;
+            }
             if (in_array($folder, (array) ($doc['items'][$at]['paths'] ?? []), true)) {
                 $entries[] = ['index' => $index, 'run' => $run, 'doc' => $doc, 'at' => $at];
             } else {
@@ -171,6 +179,11 @@ final class PurgeJob
                 continue;
             }
 
+            // A copy left by an earlier attempt that stopped before its index was saved would be
+            // made again under the same name, and so go unnoticed. Clear such leftovers first.
+            $leftovers = $this->loose($copies, [$run => true], $pointedAt, $unsure);
+            $restic->forgetSnapshots($leftovers);
+            $copies = array_values(array_filter($copies, static fn (array $c): bool => !in_array($c['id'], $leftovers, true)));
             $new = $restic->rewriteWithout($old, $folder);
             $current = $new === '' ? $old : $new;
             $doc['items'][$at]['paths'] = $remaining;
@@ -199,13 +212,7 @@ final class PurgeJob
 
         // Copies of the item that no index of their backup points at any more: the ones just replaced,
         // and any left behind when an earlier removal was interrupted.
-        $loose = [];
-        foreach ($copies as $copy) {
-            $run = self::runOf($copy);
-            if ($run !== '' && isset($finished[$run]) && ($pointedAt[$run][$copy['id']] ?? 0) <= 0) {
-                $loose[] = $copy['id'];
-            }
-        }
+        $loose = $this->loose($copies, $finished, $pointedAt, $unsure);
         if (($this->cancelled)()) {
             return;
         }
@@ -214,6 +221,28 @@ final class PurgeJob
             $this->state->step("Freeing the space in $destName");
             $restic->prune();
         }
+    }
+
+    /**
+     * The item's copies, in the given backups, that no index of their backup points at.
+     *
+     * @param list<array{id:string,tags:list<string>}> $copies
+     * @param array<string,true>                       $runs
+     * @param array<string,array<string,int>>          $pointedAt
+     * @param array<string,true>                       $unsure
+     * @return list<string>
+     */
+    private function loose(array $copies, array $runs, array $pointedAt, array $unsure): array
+    {
+        $loose = [];
+        foreach ($copies as $copy) {
+            $run = self::runOf($copy);
+            // Only in a backup that has an index naming a copy that exists: otherwise nothing is known to replace this one.
+            if ($run !== '' && isset($runs[$run]) && !isset($unsure[$run]) && array_sum($pointedAt[$run] ?? []) > 0 && ($pointedAt[$run][$copy['id']] ?? 0) <= 0) {
+                $loose[] = $copy['id'];
+            }
+        }
+        return $loose;
     }
 
     /**

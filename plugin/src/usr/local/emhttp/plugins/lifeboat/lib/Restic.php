@@ -152,15 +152,22 @@ final class Restic
      */
     public function rewriteWithout(string $snapshot, string $folder): string
     {
-        $before = array_column($this->snapshots(), 'id', 'id');
+        $before = array_column($this->snapshots(), null, 'id');
+        if (!isset($before[$snapshot])) {
+            throw new ResticException('the copy to rewrite could not be found');
+        }
         // The engine reads this as a pattern, so characters with a meaning in patterns are taken literally.
         $this->must($this->exec(['rewrite', '--retry-lock', self::LOCK_WAIT, '--exclude', addcslashes($folder, '\\*?['), '--', $snapshot], null, null, $this->quickTimeout * 30));
         // Found by looking, not by reading the engine's messages, whose wording is not a promise.
-        $made = array_values(array_filter(array_column($this->snapshots(), 'id'), static fn (string $id): bool => !isset($before[$id])));
-        if (count($made) > 1) {
-            throw new ResticException('more than one new copy appeared, so nothing further was changed');
+        $made = array_values(array_filter($this->snapshots(), static fn (array $s): bool => !isset($before[$s['id']])));
+        if ($made === []) {
+            return '';
         }
-        return $made[0] ?? '';
+        // It must be the copy of this snapshot: same labels and same moment. Anything else was written by someone else.
+        if (count($made) > 1 || array_diff($before[$snapshot]['tags'], $made[0]['tags']) !== [] || $made[0]['time'] !== $before[$snapshot]['time']) {
+            throw new ResticException('an unexpected snapshot appeared while rewriting, so nothing further was changed');
+        }
+        return $made[0]['id'];
     }
 
     /**

@@ -146,7 +146,7 @@ final class PurgeJobTest extends TestCase
      */
     public static function interruptions(): array
     {
-        return ['while removing the old index' => [1], 'while removing the old copy' => [2]];
+        return ['while saving the new index' => [0], 'while removing the old index' => [1], 'while removing the old copy' => [2]];
     }
 
     #[\PHPUnit\Framework\Attributes\DataProvider('interruptions')]
@@ -159,7 +159,10 @@ final class PurgeJobTest extends TestCase
 
         $forgets = 0;
         $this->env->runner->onRun = function (array $argv) use (&$forgets, $failAt): void {
-            if (in_array('forget', $argv, true)) {
+            if ($failAt === 0) {
+                // The copy without the folder has been written; saving the index that points at it fails.
+                $this->env->runner->failOn = in_array('--stdin-filename', $argv, true) ? 'manifest.json' : null;
+            } elseif (in_array('forget', $argv, true)) {
                 $this->env->runner->failOn = ++$forgets === $failAt ? 'forget' : null;
             }
         };
@@ -188,7 +191,8 @@ final class PurgeJobTest extends TestCase
         self::assertSame(Worker::EXIT_OK, $worker->main(['purge', '--item', 'container:cam', '--folder', $this->media]));
         self::assertCount(1, $api->handle('runs', ['destinationId' => 'local'])['runs'], 'one backup, listed once');
         $copies = $this->storedCopies();
-        self::assertCount(1, $copies, 'and one copy of the container, without the folder');
+        self::assertCount(1, $copies, 'and one copy of the container, without the folder. Stored: ' . json_encode(array_map(static fn (array $c): array => [substr($c['id'], 0, 8), $c['tags']], $this->restic()->snapshots([Restic::TAG, Restic::itemTag('container:cam')])))
+            . ' History: ' . json_encode(array_map(static fn (array $r): string => $r['type'] . ' ' . $r['status'] . ' ' . $r['message'], $this->env->app->history->all())));
         self::assertSame(['config/settings.json'], array_keys($copies[0]));
         $backup = array_values(array_filter($this->env->app->history->all(), static fn (array $r): bool => $r['type'] === 'backup'))[0];
         self::assertSame([$this->dir . '/config'], array_column($backup['items'], null, 'id')['container:cam']['paths'], 'the button goes once it is true everywhere');
