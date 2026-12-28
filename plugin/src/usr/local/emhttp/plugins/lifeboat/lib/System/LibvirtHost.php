@@ -113,8 +113,11 @@ final class LibvirtHost implements VmHost
 
     public function merge(string $name, string $target, string $into): void
     {
-        $this->must(['virsh', 'blockcommit', $name, $target, '--base', $into, '--active', '--pivot', '--wait'],
-            'Could not merge the snapshot back into the virtual disk', self::MERGE);
+        $this->must(
+            ['virsh', 'blockcommit', $name, $target, '--base', $into, '--active', '--pivot', '--wait'],
+            'Could not merge the snapshot back into the virtual disk',
+            self::MERGE
+        );
     }
 
     public function stop(string $name, int $timeoutSeconds): void

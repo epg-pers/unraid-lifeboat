@@ -139,8 +139,10 @@ final class ItemTypesTest extends TestCase
 
     public function testFindsTheUefiSettingsFile(): void
     {
-        self::assertSame('/etc/libvirt/qemu/nvram/a&b_VARS-pure-efi.fd',
-            VmSnapshots::nvram("<domain><os><loader readonly='yes'>/x</loader><nvram format='raw'>/etc/libvirt/qemu/nvram/a&amp;b_VARS-pure-efi.fd</nvram></os></domain>"));
+        self::assertSame(
+            '/etc/libvirt/qemu/nvram/a&b_VARS-pure-efi.fd',
+            VmSnapshots::nvram("<domain><os><loader readonly='yes'>/x</loader><nvram format='raw'>/etc/libvirt/qemu/nvram/a&amp;b_VARS-pure-efi.fd</nvram></os></domain>")
+        );
         self::assertSame('', VmSnapshots::nvram('<domain><os><type>hvm</type></os></domain>'));
     }
 

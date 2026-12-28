@@ -407,8 +407,15 @@ final class VmAndFolderTest extends TestCase
         // Names resolve only while the gateway container is running.
         $resolves = fn (array $hosts): bool => $this->env->containers->list['gateway']['running'];
         $id = JobState::newId('backup');
-        $job = new BackupJob($this->env->paths, $this->env->app->destinations, $this->env->containers, new JobState($this->env->paths, 'backup', $id),
-            static fn (): bool => false, $this->env->vms, $resolves);
+        $job = new BackupJob(
+            $this->env->paths,
+            $this->env->app->destinations,
+            $this->env->containers,
+            new JobState($this->env->paths, 'backup', $id),
+            static fn (): bool => false,
+            $this->env->vms,
+            $resolves
+        );
         $runningDuringCopy = null;
         $this->env->runner->onRun = function (array $argv) use ($dir, &$runningDuringCopy): void {
             if (in_array('backup', $argv, true) && in_array($dir, $argv, true)) {
