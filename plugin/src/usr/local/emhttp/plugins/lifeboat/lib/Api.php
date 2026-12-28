@@ -44,6 +44,7 @@ final class Api
             'stats' => $this->stats((string) ($payload['destinationId'] ?? ''), !empty($payload['refresh'])),
             'recoveryKit' => $this->recoveryKit(),
             'browse' => $this->browse((string) ($payload['path'] ?? '')),
+            'purgeFolder' => $this->purgeFolder((string) ($payload['itemId'] ?? ''), (string) ($payload['path'] ?? '')),
             'folderSizes' => $this->folderSizes(is_array($payload['paths'] ?? null) ? $payload['paths'] : []),
             'checkUpdate' => ['update' => $this->app->updater->check(!empty($payload['force']), time())],
             'update' => $this->update(),
@@ -315,6 +316,35 @@ final class Api
         }
         return ['path' => $real, 'parent' => $real === $root ? null : dirname($real), 'selectable' => $selectable,
             'folders' => array_slice(array_values($folders), 0, 1000)];
+    }
+
+    /**
+     * Takes one folder of a container out of every backup made so far.
+     *
+     * @return array<string,mixed>
+     */
+    private function purgeFolder(string $itemId, string $path): array
+    {
+        if (Config::itemType($itemId) !== 'container') {
+            throw new InvalidArgumentException('Only a folder of a container can be removed from existing backups.');
+        }
+        $path = Config::cleanPath($path);
+        $config = $this->app->config->load();
+        if (empty($config['setupComplete'])) {
+            throw new InvalidArgumentException('Lifeboat has not been set up yet.');
+        }
+        if (in_array($path, (array) ($config['items'][$itemId]['paths'] ?? []), true)) {
+            // Otherwise tonight's backup would put it straight back.
+            throw new InvalidArgumentException('That folder is still ticked for backup. Untick it and save the settings first.');
+        }
+        foreach ((array) ($config['items'][$itemId]['paths'] ?? []) as $kept) {
+            if (PurgeJob::overlap((string) $kept, $path)) {
+                // Removing it would take the kept folder's files too, or leave backups whose restore deletes what they do not hold.
+                throw new InvalidArgumentException("That folder contains, or lies inside, $kept, which is still backed up. It cannot be removed on its own.");
+            }
+        }
+        $this->spawn(['purge', '--item', $itemId, '--folder', $path]);
+        return ['started' => true];
     }
 
     /**

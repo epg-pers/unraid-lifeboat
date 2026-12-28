@@ -34,6 +34,16 @@ final class History
     }
 
     /**
+     * Rewrites the stored runs, for when what a past backup holds has been changed.
+     *
+     * @param callable(list<array<string,mixed>>):list<array<string,mixed>> $change
+     */
+    public function change(callable $change): void
+    {
+        Files::writeJson($this->paths->historyFile(), array_slice($change($this->all()), 0, self::KEEP));
+    }
+
+    /**
      * @return array<string,mixed>|null
      */
     public function lastSuccessfulBackup(): ?array

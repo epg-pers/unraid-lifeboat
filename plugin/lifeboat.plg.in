@@ -15,6 +15,9 @@
 
 <CHANGES>
 ### &version;
+- Remove a folder you no longer back up from the backups already made, and free the space.
+
+### 2026.12.28h
 - Fixed: Check for updates from the web page always said there was no answer.
 - The size of each folder is shown when choosing what to back up.
 

@@ -42,8 +42,8 @@ final class Worker
             $this->app->folderSizes->measureWaiting();
             return self::EXIT_OK;
         }
-        if (!in_array($command, ['backup', 'restore', 'recover'], true)) {
-            fwrite(STDERR, "Usage: lifeboat-worker backup|restore|recover|watchdog|schedule|measure [--trigger manual|schedule] [--request FILE]\n");
+        if (!in_array($command, ['backup', 'restore', 'recover', 'purge'], true)) {
+            fwrite(STDERR, "Usage: lifeboat-worker backup|restore|recover|purge|watchdog|schedule|measure [--trigger manual|schedule] [--request FILE]\n");
             return self::EXIT_FAILED;
         }
 
@@ -80,9 +80,12 @@ final class Worker
         // Holding the lock means no job is running, so anything in the journal was left by one that died.
         $this->recover();
         try {
-            $run = $command === 'backup'
-                ? $this->backup($state, $id, $options['trigger'] ?? 'manual')
-                : $this->restore($state, $id, (string) ($options['request'] ?? ''));
+            $run = match ($command) {
+                'backup' => $this->backup($state, $id, $options['trigger'] ?? 'manual'),
+                'purge' => (new PurgeJob($this->app->destinations, $this->app->history, $state, fn (): bool => $this->app->cancelled(), $this->app->paths->mountRoot))
+                    ->run($this->app->config->load(), $id, (string) ($options['item'] ?? ''), (string) ($options['folder'] ?? '')),
+                default => $this->restore($state, $id, (string) ($options['request'] ?? '')),
+            };
             $this->app->history->add($run);
             $state->finish((string) $run['status'], (string) $run['message']);
             return in_array($run['status'], ['success', 'warning'], true) ? self::EXIT_OK : self::EXIT_FAILED;

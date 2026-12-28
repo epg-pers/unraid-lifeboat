@@ -196,3 +196,5 @@
 #lifeboat-app .lb-usage tbody th { font-weight: 600; width: 30%; overflow-wrap: anywhere; }
 .lb-usage-bar span { display: block; height: 8px; border-radius: 4px; background: var(--lb-data); }
 .lb-size { opacity: 0.75; white-space: nowrap; }
+.lb-purge { margin: 2px 0 8px 27px; display: flex; flex-wrap: wrap; align-items: center; gap: 8px; }
+#lifeboat-app .lb-purge .lb-btn { padding: 4px 10px; font-size: 13px; }

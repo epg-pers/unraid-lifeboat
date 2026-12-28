@@ -57,7 +57,7 @@ const usage = Array.from({ length: 42 }, (_, i) => {
 
 const run = (daysAgo, status, message, extra) => Object.assign({
   id: 'r' + daysAgo, type: 'backup', trigger: 'schedule', status, message, started: NOW - daysAgo * DAY - 23400, finished: NOW - daysAgo * DAY - 23400 + 412,
-  bytesAdded: 184000000 + daysAgo * 9100000, items: weights.map((w, n) => ({ id: w[0], name: w[1], status: 'success', message: '', bytesTotal: w[2], bytesAdded: Math.round(w[3] * (1 + ((daysAgo + n) % 3) / 4)) })), destinations: {},
+  bytesAdded: 184000000 + daysAgo * 9100000, items: weights.map((w, n) => ({ id: w[0], name: w[1], status: 'success', message: '', paths: w[0] === 'container:jellyfin' ? ['/mnt/user/appdata/jellyfin', '/mnt/user/media'] : [], bytesTotal: w[2], bytesAdded: Math.round(w[3] * (1 + ((daysAgo + n) % 3) / 4)) })), destinations: {},
 }, extra);
 
 function boot(overrides) {

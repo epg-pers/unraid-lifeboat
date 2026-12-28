@@ -14,6 +14,11 @@ final class Restic
 {
     public const HOST = 'lifeboat';
     public const TAG = 'lifeboat';
+    /** How long to wait for another program to finish with the repository before giving up. */
+    private const LOCK_WAIT = '5m';
+
+    /** @var array<string,string> set around a single call that needs it */
+    private array $callEnv = [];
 
     /**
      * @param array<string,string> $env
@@ -123,11 +128,70 @@ final class Restic
      *
      * @return array{snapshot:string,bytesAdded:int,bytesTotal:int,files:int,partial:bool,errors:list<string>}
      */
-    public function backupDocument(string $runId, string $itemId, string $filename, string $content): array
+    public function backupDocument(string $runId, string $itemId, string $filename, string $content, ?string $time = null): array
     {
         $args = ['backup', '--json', '--host', self::HOST, '--tag', self::TAG, '--tag', self::itemTag($itemId), '--tag', self::runTag($runId),
             '--stdin', '--stdin-filename', $filename];
-        return $this->runBackup($args, $content, null);
+        if ($time !== null) {
+            // A document that replaces an older one keeps its date, so the backup stays where it was in the list.
+            // Given and read as UTC, so it does not depend on which time zone PHP and the engine each think they are in.
+            array_push($args, '--time', (new \DateTimeImmutable($time))->setTimezone(new \DateTimeZone('UTC'))->format('Y-m-d H:i:s'));
+            $this->callEnv = ['TZ' => 'UTC'];
+        }
+        try {
+            return $this->runBackup($args, $content, null);
+        } finally {
+            $this->callEnv = [];
+        }
+    }
+
+    /**
+     * Writes a copy of a snapshot that leaves one folder out. The original stays until it is forgotten.
+     *
+     * @return string the id of the copy, or '' when the snapshot does not hold the folder
+     */
+    public function rewriteWithout(string $snapshot, string $folder): string
+    {
+        $before = array_column($this->snapshots(), null, 'id');
+        if (!isset($before[$snapshot])) {
+            throw new ResticException('the copy to rewrite could not be found');
+        }
+        // The engine reads this as a pattern, so characters with a meaning in patterns are taken literally.
+        $this->must($this->exec(['rewrite', '--retry-lock', self::LOCK_WAIT, '--exclude', addcslashes($folder, '\\*?['), '--', $snapshot], null, null, $this->quickTimeout * 30));
+        // Found by looking, not by reading the engine's messages, whose wording is not a promise.
+        $made = array_values(array_filter($this->snapshots(), static fn (array $s): bool => !isset($before[$s['id']])));
+        if ($made === []) {
+            return '';
+        }
+        // It must be the copy of this snapshot: same labels and same moment. Anything else was written by someone else.
+        if (count($made) > 1 || array_diff($before[$snapshot]['tags'], $made[0]['tags']) !== [] || $made[0]['time'] !== $before[$snapshot]['time']) {
+            throw new ResticException('an unexpected snapshot appeared while rewriting, so nothing further was changed');
+        }
+        return $made[0]['id'];
+    }
+
+    /**
+     * @param list<string> $snapshots
+     */
+    public function forgetSnapshots(array $snapshots): void
+    {
+        foreach (array_chunk($snapshots, 200) as $chunk) {
+            $this->must($this->exec(array_merge(['forget', '--retry-lock', self::LOCK_WAIT, '--'], $chunk), null, null, $this->quickTimeout * 5));
+        }
+    }
+
+    /** Deletes stored data that no snapshot uses any more. */
+    public function prune(): void
+    {
+        // The web UI reads the destination's size now and then; wait for it rather than give up.
+        $this->must($this->exec(['prune', '--retry-lock', self::LOCK_WAIT]));
+    }
+
+    /** How many bytes a restore of this snapshot would write. */
+    public function restoreSize(string $snapshot): int
+    {
+        $result = $this->must($this->exec(['stats', '--mode', 'restore-size', '--json', '--', $snapshot], null, null, $this->quickTimeout * 5));
+        return (int) (((array) json_decode($result->stdout, true))['total_size'] ?? 0);
     }
 
     /**
@@ -380,7 +444,7 @@ final class Restic
             $argv[] = $option;
         }
         array_push($argv, ...$args);
-        return $this->runner->run($argv, $this->env + ['RESTIC_PASSWORD' => $this->password, 'RESTIC_PROGRESS_FPS' => '1'], $stdin, $onLine, $timeout);
+        return $this->runner->run($argv, $this->callEnv + $this->env + ['RESTIC_PASSWORD' => $this->password, 'RESTIC_PROGRESS_FPS' => '1'], $stdin, $onLine, $timeout);
     }
 
     private function must(ProcResult $result): ProcResult
