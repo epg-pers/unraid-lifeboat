@@ -350,11 +350,15 @@ final class Restic
     /**
      * @return array{bytes:int,snapshots:int}
      */
-    public function stats(): array
+    public function stats(?int $timeout = null): array
     {
-        $result = $this->must($this->exec(['stats', '--mode', 'raw-data', '--json'], null, null, $this->quickTimeout * 5));
-        $data = (array) json_decode($result->stdout, true);
-        return ['bytes' => (int) ($data['total_size'] ?? 0), 'snapshots' => (int) ($data['snapshots_count'] ?? 0)];
+        $result = $this->must($this->exec(['stats', '--mode', 'raw-data', '--json'], null, null, $timeout ?? $this->quickTimeout * 5));
+        $data = json_decode($result->stdout, true);
+        if (!is_array($data) || !isset($data['total_size'])) {
+            // Better no figure than a zero that would be shown as an empty destination.
+            throw new \RuntimeException('The backup engine did not report a size.');
+        }
+        return ['bytes' => (int) $data['total_size'], 'snapshots' => (int) ($data['snapshots_count'] ?? 0)];
     }
 
     /** Removes locks left behind by a process that no longer exists. Locks still in use are kept. */

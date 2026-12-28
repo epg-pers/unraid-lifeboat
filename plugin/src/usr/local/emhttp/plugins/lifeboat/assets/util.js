@@ -144,12 +144,19 @@
    * The storage recorded after each backup, as one total per point (oldest first).
    * A destination that was not measured at a point counts as it last was.
    */
-  function usageSeries(points) {
+  function usageSeries(points, ids) {
     const last = {};
-    return (points || []).map(function (point) {
-      Object.keys(point.bytes || {}).forEach(function (id) { last[id] = Number(point.bytes[id]) || 0; });
-      return { t: point.t, bytes: Object.keys(last).reduce(function (sum, id) { return sum + last[id]; }, 0) };
+    const series = [];
+    // Sorted, in case the server's clock was ever set back.
+    (points || []).slice().sort(function (a, b) { return a.t - b.t; }).forEach(function (point) {
+      Object.keys(point.bytes || {}).forEach(function (id) {
+        // A destination that has been removed from the settings no longer counts.
+        if (!ids || ids.indexOf(id) !== -1) last[id] = Number(point.bytes[id]) || 0;
+      });
+      const seen = Object.keys(last);
+      if (seen.length > 0) series.push({ t: point.t, bytes: seen.reduce(function (sum, id) { return sum + last[id]; }, 0) });
     });
+    return series;
   }
 
   /**
@@ -185,9 +192,15 @@
   function itemUsage(history) {
     const backups = (history || []).filter(function (run) { return run.type === 'backup' && (run.status === 'success' || run.status === 'warning'); });
     if (backups.length === 0) return { rows: [], backups: 0 };
+    // The items of the newest backup; one that failed this time keeps the size it had when it last worked.
+    const wanted = {};
+    (backups[0].items || []).forEach(function (item) { wanted[item.id] = true; });
     const rows = {};
-    (backups[0].items || []).forEach(function (item) {
-      if (item.status !== 'failed') rows[item.id] = { id: item.id, name: item.name, size: Number(item.bytesTotal) || 0, added: 0 };
+    backups.forEach(function (run) {
+      (run.items || []).forEach(function (item) {
+        if (!wanted[item.id]) return;
+        if (!rows[item.id] && item.status !== 'failed') rows[item.id] = { id: item.id, name: item.name, size: Number(item.bytesTotal) || 0, added: 0 };
+      });
     });
     backups.forEach(function (run) {
       (run.items || []).forEach(function (item) { if (rows[item.id]) rows[item.id].added += Number(item.bytesAdded) || 0; });

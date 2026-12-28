@@ -4,6 +4,19 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/). Ver
 
 ## [Unreleased]
 
+## [2026.12.28g]
+
+### Fixed
+
+- After updating, the About section said the last check for updates got no answer when it had.
+- A problem saving or measuring the storage figures can no longer mark a good backup as failed,
+  and measuring waits two minutes per destination at most. The job shows "Measuring storage".
+- The storage chart leaves out destinations that have been removed from the settings, and a
+  size the backup engine could not report is skipped instead of drawn as zero.
+- An item that failed in the last backup stays in "What takes the space" with its last good size.
+- Keyboard focus stays on Check for updates when the update banner appears; the chart's read-out
+  no longer hangs over the edge of the card.
+
 ## [2026.12.28f]
 
 ### Added

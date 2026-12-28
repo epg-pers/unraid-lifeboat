@@ -139,7 +139,9 @@ from the destination's total size, which is cached for an hour.
 - **Storage over time.** After each backup that saved something, while the backup engine's index
   is already on the server, Lifeboat asks it for the destination's total and appends one point to
   `usage.json` on the flash drive: a time and a number per destination. One point a day is kept,
-  400 at most, so the file stays at a few kilobytes. A failure to measure is logged and ignored.
+  400 at most, so the file stays at a few kilobytes. A failure to measure or to save is logged
+  and ignored, and measuring one destination may take two minutes at most. The chart counts only
+  destinations still in the settings.
 - **What takes the space.** Worked out in the browser from the run history that is already kept:
   an item's size is what the backup engine read at the newest good backup, and its new data is
   what it added to storage over the backups listed. Because unchanged data is stored once and

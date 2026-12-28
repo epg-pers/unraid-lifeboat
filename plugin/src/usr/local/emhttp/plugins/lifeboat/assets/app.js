@@ -752,14 +752,15 @@
       dot.setAttribute('cx', near.x); dot.setAttribute('cy', near.y); dot.setAttribute('visibility', 'visible');
       tip.textContent = day(near.t) + ' · ' + U.formatBytes(near.bytes);
       tip.hidden = false;
-      tip.style.left = Math.max(0, Math.min(100, near.x / W * 100)) + '%';
+      // Kept clear of the edges, where a centred label would hang over the side of the card.
+      tip.style.left = Math.max(14, Math.min(86, near.x / W * 100)) + '%';
     };
     const hide = function () { hair.setAttribute('visibility', 'hidden'); dot.setAttribute('visibility', 'hidden'); tip.hidden = true; };
     return el('div', { class: 'lb-chart-wrap', onmousemove: show, onmouseleave: hide }, picture, tip);
   }
 
   function storageCard() {
-    const series = U.usageSeries(S.boot.usage);
+    const series = U.usageSeries(S.boot.usage, ((S.boot.config || {}).destinations || []).map(function (d) { return d.id; }));
     const usage = U.itemUsage(S.boot.history);
     if (series.length === 0 && usage.rows.length === 0) return null;
     const biggest = usage.rows.reduce(function (m, r) { return Math.max(m, r.size); }, 0);
@@ -769,7 +770,7 @@
         el('p', { class: 'lb-help', text: 'What your backups take up in storage, measured after each backup.'
           + (series.length === 1 ? ' The line appears once there is more than one backup to compare.' : '') }),
         usageChart(series),
-        el('details', { class: 'lb-folders' }, el('summary', { text: 'Show the figures' }),
+        el('details', { class: 'lb-folders' }, el('summary', { text: series.length > recent.length ? 'Show the figures for the last ' + recent.length + ' backups' : 'Show the figures' }),
           el('table', { class: 'lb-table' }, el('thead', {}, el('tr', {}, el('th', { scope: 'col', text: 'After the backup on' }), el('th', { scope: 'col', class: 'lb-num', text: 'Stored' }))),
             el('tbody', {}, recent.map(function (p) { return el('tr', {}, el('td', { text: day(p.t) }), el('td', { class: 'lb-num', text: U.formatBytes(p.bytes) })); }))))]
         : el('p', { class: 'lb-help', text: 'A chart of storage over time starts with the next backup.' }),
@@ -1042,7 +1043,10 @@
           toast(fresh.available ? 'Version ' + fresh.latest + ' is available.' : (fresh.ok ? 'You have the latest version.' : 'Could not check for updates. Is the server online?'),
             fresh.available || fresh.ok ? 'good' : 'error');
           render();
-        }, 'secondary'),
+          // The banner that may have appeared would otherwise shift the keyboard to another button.
+          const again = document.getElementById('lb-check-update');
+          if (again) again.focus();
+        }, 'secondary', { id: 'lb-check-update' }),
         el('a', { class: 'lb-link', href: 'https://github.com/epg-pers/unraid-lifeboat/releases', target: '_blank', rel: 'noopener noreferrer', text: 'What changed in each version' }))]);
   }
 
