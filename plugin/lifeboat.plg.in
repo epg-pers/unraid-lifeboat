@@ -15,6 +15,9 @@
 
 <CHANGES>
 ### &version;
+- Fixed: the backup schedule is active straight after installing, not only after the next reboot or settings change.
+
+### 2026.12.28b
 - Fixed: reinstalling the plugin now puts the backup schedule back.
 
 ### 2026.12.28a
@@ -61,7 +64,10 @@ find &flash; -maxdepth 1 -name '&name;-*.txz' ! -name '&package;' -delete
 find &flash; -maxdepth 1 -name 'restic_*.bz2' ! -name 'restic_&resticVersion;_linux_amd64.bz2' -delete
 # Put the backup schedule back from the saved settings: removing the plugin deletes it.
 /usr/local/emhttp/plugins/&name;/bin/lifeboat-worker schedule || true
-/usr/local/sbin/update_cron
+# Unraid only loads the schedule of a plugin it lists as installed, and this plugin is listed
+# once this script has ended. So the schedule is loaded a little later, in the background.
+( sleep 30; bash /usr/local/sbin/update_cron ) &gt;/dev/null 2&gt;&amp;1 &lt;/dev/null &amp;
+disown 2&gt;/dev/null || true
 echo ""
 echo "Lifeboat &version; is installed. Open Settings, then Lifeboat."
 echo ""
