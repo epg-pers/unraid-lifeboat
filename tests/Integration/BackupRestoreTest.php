@@ -7,6 +7,7 @@ namespace Lifeboat\Tests\Integration;
 use Lifeboat\BackupJob;
 use Lifeboat\Files;
 use Lifeboat\JobState;
+use Lifeboat\Journal;
 use Lifeboat\Manifest;
 use Lifeboat\Restic;
 use Lifeboat\RestoreJob;
@@ -257,7 +258,7 @@ final class BackupRestoreTest extends TestCase
         $this->env->containers->networks = [];
         $this->env->containers->calls = [];
         $this->restore($config, ['items' => ['container:web']]);
-        self::assertSame('network proxynet', $this->env->containers->calls[0]);
+        self::assertSame(['network proxynet'], array_slice($this->env->containers->calls, 0, 1));
     }
 
     public function testRestoresAnOlderRun(): void
@@ -297,6 +298,152 @@ final class BackupRestoreTest extends TestCase
         // the very first snapshot until the policy's history is full. The middle one goes.
         self::assertCount(2, $snapshots);
         self::assertSame($third['items'][0]['snapshots']['local'], end($snapshots)['id']);
+        $this->assertEveryListedRunIsComplete($config);
+    }
+
+    /**
+     * @param array<string,mixed> $config
+     */
+    private function assertEveryListedRunIsComplete(array $config): void
+    {
+        $restic = $this->restic($config);
+        $present = array_column($restic->snapshots([Restic::TAG]), 'id');
+        $manifests = $restic->snapshots([Restic::TAG, Restic::itemTag(Manifest::ITEM_ID)]);
+        self::assertNotSame([], $manifests);
+        foreach ($manifests as $snap) {
+            foreach (Manifest::parse($restic->dump($snap['id'], '/' . Manifest::FILENAME))['items'] as $item) {
+                self::assertContains($item['snapshot'], $present, 'a backup that is still listed has lost one of its items');
+            }
+        }
+    }
+
+    public function testRetentionNeverBreaksARunThatIsStillListed(): void
+    {
+        $dir = $this->env->container('keep', ['f' => '1']);
+        $config = $this->env->config(['container:keep' => ['enabled' => true, 'mode' => 'live', 'paths' => [$dir]]]);
+        $this->backup($config);
+        // A run whose index cannot be saved leaves item snapshots that no listed backup refers to.
+        file_put_contents($dir . '/f', '2');
+        $this->env->runner->failOn = '--stdin';
+        $broken = $this->backup($config);
+        $this->env->runner->failOn = null;
+        self::assertSame('failed', $broken['status']);
+        file_put_contents($dir . '/f', '3');
+        self::assertSame('success', $this->backup($config)['status']);
+
+        $this->assertEveryListedRunIsComplete($config);
+        $ids = array_column($this->restic($config)->snapshots([Restic::itemTag('container:keep')]), 'id');
+        self::assertNotContains($broken['items'][0]['snapshots']['local'], $ids, 'snapshots of a run with no index are cleaned up');
+    }
+
+    public function testRestoreLeavesAFolderThatWasNotInTheBackupAlone(): void
+    {
+        $dir = $this->env->container('grow', ['f' => 'x']);
+        $later = $this->env->root . '/appdata/grow-later';
+        $config = $this->env->config(['container:grow' => ['enabled' => true, 'mode' => 'live', 'paths' => [$dir, $later]]]);
+        self::assertSame('warning', $this->backup($config)['status'], 'a missing folder is reported');
+        mkdir($later);
+        file_put_contents($later . '/new', 'made after the backup');
+
+        $result = $this->restore($config, ['items' => ['container:grow'], 'keepPrevious' => false]);
+        self::assertSame('success', $result['status'], $result['message']);
+        self::assertSame('made after the backup', file_get_contents($later . '/new'));
+    }
+
+    public function testRestoreNeverDeletesFilesThatWereExcludedFromTheBackup(): void
+    {
+        $dir = $this->env->container('cache', ['keep.db' => 'data', 'skip.tmp' => 'not backed up']);
+        $config = $this->env->config(['container:cache' => ['enabled' => true, 'mode' => 'live', 'paths' => [$dir], 'excludes' => ['*.tmp']]]);
+        $this->backup($config);
+
+        $result = $this->restore($config, ['items' => ['container:cache'], 'keepPrevious' => false]);
+        self::assertSame('success', $result['status'], $result['message']);
+        self::assertFileDoesNotExist($dir . '/skip.tmp');
+        $aside = glob($dir . '.lifeboat-previous-*') ?: [];
+        self::assertCount(1, $aside, 'the previous copy is kept because it holds the only copy of the excluded file');
+        self::assertSame('not backed up', file_get_contents($aside[0] . '/skip.tmp'));
+        self::assertStringContainsString('leaves some files out', $result['items'][0]['message']);
+    }
+
+    public function testAFailedRestorePutsEverythingBack(): void
+    {
+        $dir = $this->env->container('safe', ['f' => 'backed up']);
+        $config = $this->env->config(['container:safe' => ['enabled' => true, 'mode' => 'stop', 'paths' => [$dir]]]);
+        $this->backup($config);
+        file_put_contents($dir . '/f', 'current');
+        $this->env->containers->calls = [];
+
+        $this->env->runner->failOn = 'restore';
+        $result = $this->restore($config, ['items' => ['container:safe']]);
+        self::assertSame('failed', $result['status']);
+        self::assertStringContainsString('previous data was put back', $result['items'][0]['message']);
+        self::assertSame(['f' => 'current'], TestEnv::snapshot($dir));
+        self::assertSame([], glob($dir . '.lifeboat-previous-*'));
+        self::assertSame(['stop safe', 'start safe'], $this->env->containers->calls);
+        self::assertTrue((new Journal($this->env->paths))->isEmpty());
+    }
+
+    public function testNestedFoldersAreRestoredAndRolledBackAsOne(): void
+    {
+        $dir = $this->env->container('nest', ['f' => 'outer', 'inner/g' => 'inner']);
+        $config = $this->env->config(['container:nest' => ['enabled' => true, 'mode' => 'live', 'paths' => [$dir . '/inner', $dir]]]);
+        $this->backup($config);
+        file_put_contents($dir . '/inner/g', 'changed');
+
+        $this->env->runner->failOn = 'restore';
+        self::assertSame('failed', $this->restore($config, ['items' => ['container:nest']])['status']);
+        self::assertSame(['f' => 'outer', 'inner/g' => 'changed'], TestEnv::snapshot($dir));
+
+        $this->env->runner->failOn = null;
+        self::assertSame('success', $this->restore($config, ['items' => ['container:nest']])['status']);
+        self::assertSame(['f' => 'outer', 'inner/g' => 'inner'], TestEnv::snapshot($dir));
+    }
+
+    public function testContainersAreNotCopiedWhenDockerCannotBeRead(): void
+    {
+        $dir = $this->env->container('db', ['f' => 'x']);
+        $config = $this->env->config(['flash' => ['enabled' => true], 'container:db' => ['enabled' => true, 'mode' => 'stop', 'paths' => [$dir]]]);
+        $this->env->containers->down = true;
+        $run = $this->backup($config);
+        self::assertSame('warning', $run['status']);
+        $byId = array_column($run['items'], null, 'id');
+        self::assertSame('success', $byId['flash']['status']);
+        self::assertSame('failed', $byId['container:db']['status']);
+        self::assertStringContainsString('Docker could not be read', $byId['container:db']['message']);
+    }
+
+    public function testCancellingABackupStartsItsContainerAgain(): void
+    {
+        $dir = $this->env->container('busy', ['f' => str_repeat('x', 100000)]);
+        $config = $this->env->config(['container:busy' => ['enabled' => true, 'mode' => 'stop', 'paths' => [$dir]]]);
+        // The user presses Cancel while the container is stopped for its copy.
+        $this->env->containers->onStop = fn () => touch($this->env->paths->cancelFile());
+        $run = $this->backup($config);
+        self::assertSame('cancelled', $run['status']);
+        self::assertStringContainsString('started again', $run['message']);
+        self::assertSame(['stop busy', 'start busy'], $this->env->containers->calls);
+        self::assertTrue($this->env->containers->list['busy']['running']);
+        self::assertTrue((new Journal($this->env->paths))->isEmpty());
+    }
+
+    public function testAnInterruptedJobIsCleanedUpAfterwards(): void
+    {
+        $dir = $this->env->container('crash', ['f' => 'current'], false);
+        $aside = $dir . '.lifeboat-previous-x';
+        rename($dir, $aside);
+        mkdir($dir);
+        file_put_contents($dir . '/half', 'half restored');
+        $journal = new Journal($this->env->paths);
+        $journal->restoring('crash', true, [$dir => $aside], []);
+        $journal->stopped('other');
+        $this->env->containers->add('other', [], false);
+
+        $report = $journal->recover($this->env->containers);
+        self::assertCount(3, $report);
+        self::assertSame(['f' => 'current'], TestEnv::snapshot($dir));
+        self::assertFileDoesNotExist($aside);
+        self::assertEqualsCanonicalizing(['start crash', 'start other'], $this->env->containers->calls);
+        self::assertTrue($journal->isEmpty());
     }
 
     public function testSecondDestinationFailingGivesAWarningNotAFailure(): void

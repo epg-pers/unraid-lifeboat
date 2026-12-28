@@ -49,8 +49,39 @@ final class Manifest
         if ((int) $data['version'] > self::VERSION) {
             throw new InvalidArgumentException('This backup was made by a newer version of Lifeboat. Update the plugin first.');
         }
-        $data['networks'] = (array) ($data['networks'] ?? []);
-        $data['autostart'] = (array) ($data['autostart'] ?? []);
+        // A manifest comes from storage, so nothing in it is trusted to name a path or a container.
+        $items = [];
+        foreach ($data['items'] as $item) {
+            if (!is_array($item)) {
+                continue;
+            }
+            $type = (string) ($item['type'] ?? '');
+            $name = (string) ($item['name'] ?? '');
+            $snapshot = (string) ($item['snapshot'] ?? '');
+            if (!in_array($type, ['flash', 'vms', 'container'], true) || preg_match('/^[0-9a-f]{8,64}$/', $snapshot) !== 1) {
+                continue;
+            }
+            if ($type === 'container' && preg_match(Config::CONTAINER_NAME, $name) !== 1) {
+                continue;
+            }
+            $paths = [];
+            foreach ((array) ($item['paths'] ?? []) as $path) {
+                $paths[] = Config::cleanPath((string) $path);
+            }
+            $item['id'] = $type === 'container' ? 'container:' . $name : $type;
+            $item['paths'] = $paths;
+            $item['excludes'] = array_values(array_map('strval', (array) ($item['excludes'] ?? [])));
+            $items[] = $item;
+        }
+        $data['items'] = $items;
+        $networks = [];
+        foreach ((array) ($data['networks'] ?? []) as $network) {
+            if (is_array($network) && preg_match(Config::CONTAINER_NAME, (string) ($network['name'] ?? '')) === 1) {
+                $networks[] = $network;
+            }
+        }
+        $data['networks'] = $networks;
+        $data['autostart'] = array_values(array_map('strval', (array) ($data['autostart'] ?? [])));
         return $data;
     }
 

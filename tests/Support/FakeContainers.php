@@ -16,6 +16,10 @@ final class FakeContainers implements ContainerHost
     /** @var list<array{name:string,driver:string,subnet:string,gateway:string}> */
     public array $networks = [];
     public bool $failStart = false;
+    /** Simulates a Docker daemon that cannot be reached. */
+    public bool $down = false;
+    /** @var (callable(string):void)|null called when a container is stopped */
+    public $onStop = null;
 
     /**
      * @param list<string> $sources
@@ -31,6 +35,9 @@ final class FakeContainers implements ContainerHost
 
     public function containers(): array
     {
+        if ($this->down) {
+            throw new RuntimeException('Docker is not running');
+        }
         return array_values($this->list);
     }
 
@@ -38,6 +45,9 @@ final class FakeContainers implements ContainerHost
     {
         $this->calls[] = "stop $name";
         $this->list[$name]['running'] = false;
+        if ($this->onStop !== null) {
+            ($this->onStop)($name);
+        }
     }
 
     public function start(string $name): void

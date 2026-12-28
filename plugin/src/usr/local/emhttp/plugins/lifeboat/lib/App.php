@@ -31,16 +31,22 @@ final class App
     public readonly Inventory $inventory;
     public readonly Maintenance $maintenance;
 
-    public function __construct(?Paths $paths = null, ?Runner $runner = null, ?ContainerHost $containers = null, ?VmHost $vms = null, ?Notifier $notifier = null, int $quickTimeout = 120)
+    /**
+     * @param bool $cancellable true in the background worker, where pressing Cancel must stop the
+     *                          backup engine. Docker, notifications and cron are never cancellable:
+     *                          a cancelled job still has to start its containers again.
+     */
+    public function __construct(?Paths $paths = null, ?Runner $runner = null, ?ContainerHost $containers = null, ?VmHost $vms = null, ?Notifier $notifier = null, int $quickTimeout = 120, bool $cancellable = false, ?Runner $engineRunner = null)
     {
         $this->paths = $paths ?? new Paths();
         $this->providers = new Providers($this->paths->providersDir());
         $this->config = new Config($this->paths, $this->providers);
-        $this->runner = $runner ?? new ProcessRunner(fn (): bool => is_file($this->paths->cancelFile()));
+        $this->runner = $runner ?? new ProcessRunner();
+        $engineRunner ??= $runner ?? new ProcessRunner($cancellable ? fn (): bool => is_file($this->paths->cancelFile()) : null);
         $this->containers = $containers ?? new DockerHost($this->runner);
         $this->vms = $vms ?? new LibvirtHost($this->runner);
         $this->notifier = $notifier ?? new UnraidNotifier($this->runner);
-        $this->destinations = new Destinations($this->paths, $this->providers, $this->runner, $quickTimeout);
+        $this->destinations = new Destinations($this->paths, $this->providers, $engineRunner, $quickTimeout);
         $this->history = new History($this->paths);
         $this->schedule = new Schedule($this->paths, $this->runner);
         $this->inventory = new Inventory($this->paths, $this->containers);

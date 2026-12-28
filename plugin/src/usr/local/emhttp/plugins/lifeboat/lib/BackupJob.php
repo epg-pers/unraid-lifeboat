@@ -16,6 +16,7 @@ final class BackupJob
 {
     /** @var (callable():bool) */
     private $cancelled;
+    private readonly Journal $journal;
 
     /**
      * @param callable():bool $cancelled
@@ -28,6 +29,7 @@ final class BackupJob
         callable $cancelled,
     ) {
         $this->cancelled = $cancelled;
+        $this->journal = new Journal($paths);
     }
 
     /**
@@ -58,6 +60,7 @@ final class BackupJob
             $run['destinations'][$id] = ['name' => $dest['name'], 'status' => 'success', 'message' => '', 'manifest' => ''];
             try {
                 $client = $this->destinations->restic($dest, (string) $config['password'], (int) $config['limits']['uploadKbps']);
+                $client->unlock();
                 if (!$client->exists()) {
                     $this->state->log("Preparing {$dest['name']} for its first backup");
                     $client->init();
@@ -83,16 +86,20 @@ final class BackupJob
             }
             $index++;
             $this->state->step("Backing up {$item['name']}", $index, count($todo));
-            $record = $this->backupItem($item, $config, $clients);
+            $record = $this->backupItem($item, $config, $clients, $runId);
             $run['items'][] = $record;
             $run['bytesAdded'] += $record['bytesAdded'];
             if ($record['status'] !== 'failed') {
-                $manifestItems[] = $item['manifest'] + ['snapshots' => $record['snapshots']];
+                // The manifest lists what was really saved, so a restore never touches anything else.
+                $manifestItems[] = array_merge($item['manifest'], ['paths' => $record['paths'], 'excludes' => $item['excludes'], 'snapshots' => $record['snapshots']]);
             }
         }
 
         if (($this->cancelled)()) {
-            return $this->finish($run, 'cancelled', 'Cancelled. Containers that were stopped have been started again.');
+            $stuck = array_column(array_filter($run['items'], static fn (array $i): bool => !empty($i['restartFailed'])), 'name');
+            return $this->finish($run, 'cancelled', $stuck === []
+                ? 'Cancelled. Containers that were stopped have been started again.'
+                : 'Cancelled. These containers could not be started again: ' . implode(', ', $stuck) . '.');
         }
 
         $this->state->step('Saving the backup index');
@@ -107,7 +114,7 @@ final class BackupJob
                 unset($mi);
                 $forDest['items'] = array_values(array_filter($forDest['items'], static fn (array $i): bool => $i['snapshot'] !== ''));
                 $json = json_encode($forDest, JSON_PRETTY_PRINT | JSON_UNESCAPED_SLASHES | JSON_THROW_ON_ERROR);
-                $saved = $client->backupDocument(Manifest::ITEM_ID, Manifest::FILENAME, $json);
+                $saved = $client->backupDocument($runId, Manifest::ITEM_ID, Manifest::FILENAME, $json);
                 $run['destinations'][$id]['manifest'] = $saved['snapshot'];
             } catch (Throwable $e) {
                 $run['destinations'][$id]['status'] = 'failed';
@@ -118,8 +125,9 @@ final class BackupJob
 
         $this->state->step('Removing old backups');
         foreach ($clients as $id => $client) {
-            if (($this->cancelled)()) {
-                break;
+            if ($run['destinations'][$id]['manifest'] === '') {
+                // Nothing is removed from a destination that is misbehaving.
+                continue;
             }
             try {
                 $client->forget($config['retention']);
@@ -137,10 +145,10 @@ final class BackupJob
 
     /**
      * @param array<string,mixed>                $config
-     * @param array<string,array<string,mixed>>  $live containers by name
+     * @param array<string,array<string,mixed>>|null $live containers by name, or null when Docker cannot be read
      * @return list<array<string,mixed>>
      */
-    private function plan(array $config, array $live): array
+    private function plan(array $config, ?array $live): array
     {
         $todo = [];
         foreach ($config['items'] as $itemId => $item) {
@@ -161,7 +169,7 @@ final class BackupJob
                 $c = $live[$name] ?? null;
                 $template = $this->paths->templatesDir . '/my-' . $name . '.xml';
                 $todo[] = ['id' => $itemId, 'name' => $name, 'paths' => $item['paths'], 'excludes' => $item['excludes'],
-                    'container' => $c === null ? null : $name, 'missing' => $c === null, 'mode' => $item['mode'],
+                    'container' => $c === null ? null : $name, 'missing' => $c === null, 'mode' => $item['mode'], 'dockerDown' => $live === null,
                     'manifest' => [
                         'id' => $itemId, 'type' => 'container', 'name' => $name, 'paths' => $item['paths'],
                         'container' => [
@@ -183,11 +191,19 @@ final class BackupJob
      * @param array<string,Restic> $clients
      * @return array<string,mixed>
      */
-    private function backupItem(array $item, array $config, array $clients): array
+    private function backupItem(array $item, array $config, array $clients, string $runId): array
     {
         $record = ['id' => $item['id'], 'name' => $item['name'], 'status' => 'success', 'message' => '', 'snapshots' => [],
-            'bytesAdded' => 0, 'bytesTotal' => 0, 'files' => 0];
+            'bytesAdded' => 0, 'bytesTotal' => 0, 'files' => 0, 'paths' => []];
+        if (!empty($item['dockerDown'])) {
+            // Without Docker there is no telling whether the container is running, so its data is not copied.
+            $record['status'] = 'failed';
+            $record['message'] = 'Docker could not be read, so this container was not backed up.';
+            $this->state->log("{$item['name']}: {$record['message']}");
+            return $record;
+        }
         $paths = array_values(array_filter($item['paths'], static fn (string $p): bool => file_exists($p)));
+        $record['paths'] = $paths;
         if ($paths === []) {
             $record['status'] = 'failed';
             $record['message'] = $item['paths'] === [] ? 'No folders are selected for this item.' : 'None of its folders exist any more.';
@@ -206,15 +222,16 @@ final class BackupJob
         try {
             if ($item['container'] !== null && $item['mode'] === 'stop' && $this->isRunning($item['container'])) {
                 $this->state->log("Stopping {$item['name']}");
-                $this->containers->stop($item['container'], (int) $config['limits']['stopTimeout']);
+                $this->journal->stopped($item['container']);
                 $stopped = true;
+                $this->containers->stop($item['container'], (int) $config['limits']['stopTimeout']);
             }
             foreach ($clients as $destId => $client) {
                 if (($this->cancelled)()) {
                     break;
                 }
                 try {
-                    $result = $client->backup($item['id'], $paths, $item['excludes'], fn (array $p) => $this->state->progress($p));
+                    $result = $client->backup($runId, $item['id'], $paths, $item['excludes'], fn (array $p) => $this->state->progress($p));
                     $record['snapshots'][$destId] = $result['snapshot'];
                     $record['bytesAdded'] += $result['bytesAdded'];
                     $record['bytesTotal'] = max($record['bytesTotal'], $result['bytesTotal']);
@@ -235,6 +252,7 @@ final class BackupJob
                 try {
                     $this->state->log("Starting {$item['name']}");
                     $this->containers->start((string) $item['container']);
+                    $this->journal->started((string) $item['container']);
                 } catch (Throwable $e) {
                     $notes[] = 'IMPORTANT: the container could not be started again: ' . $e->getMessage();
                     $this->state->log("{$item['name']}: could not be started again: {$e->getMessage()}");
@@ -267,6 +285,9 @@ final class BackupJob
         if ($failed === $planned) {
             return ['failed', 'Nothing could be backed up.'];
         }
+        if (array_filter($run['destinations'], static fn (array $d): bool => ($d['manifest'] ?? '') !== '') === []) {
+            return ['failed', 'The backup index could not be saved, so this backup cannot be restored from.'];
+        }
         if ($failed > 0 || $warned > 0 || $destProblems > 0) {
             $parts = [];
             if ($failed > 0) {
@@ -296,9 +317,9 @@ final class BackupJob
     }
 
     /**
-     * @return array<string,array<string,mixed>>
+     * @return array<string,array<string,mixed>>|null null when Docker cannot be read
      */
-    private function liveContainers(): array
+    private function liveContainers(): ?array
     {
         try {
             $byName = [];
@@ -308,13 +329,18 @@ final class BackupJob
             return $byName;
         } catch (Throwable $e) {
             $this->state->log('Docker could not be read: ' . $e->getMessage());
-            return [];
+            return null;
         }
     }
 
     private function isRunning(string $name): bool
     {
-        return !empty($this->liveContainers()[$name]['running']);
+        foreach ($this->containers->containers() as $c) {
+            if ($c['name'] === $name) {
+                return $c['running'];
+            }
+        }
+        return false;
     }
 
     /**

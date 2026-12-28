@@ -14,8 +14,15 @@ final class Api
 {
     private const STATS_TTL = 3600;
 
-    public function __construct(private readonly App $app)
+    /** @var (callable(list<string>):void)|null */
+    private $launcher;
+
+    /**
+     * @param (callable(list<string>):void)|null $launcher replaces starting the real background worker, for tests
+     */
+    public function __construct(private readonly App $app, ?callable $launcher = null)
     {
+        $this->launcher = $launcher;
     }
 
     /**
@@ -48,6 +55,7 @@ final class Api
         $config = $this->app->config->load();
         $inventory = $this->app->inventory->items();
         return [
+            'configUnreadable' => $this->app->config->unreadable(),
             'version' => $this->app->paths->version(),
             'engineReady' => is_executable($this->app->paths->resticBin),
             'config' => $this->app->config->redact($config),
@@ -75,7 +83,14 @@ final class Api
         if (($stored['password'] ?? '') !== '' && ($incoming['password'] ?? '') !== '' && $incoming['password'] !== $stored['password']) {
             throw new InvalidArgumentException('The encryption password cannot be changed once backups exist. Existing backups can only be read with the original password.');
         }
-        $saved = $this->app->config->save($this->app->config->mergeSecrets($incoming, $stored));
+        if ($this->app->config->unreadable()) {
+            throw new InvalidArgumentException('The saved settings cannot be read, so they were not overwritten. Restore /boot/config/plugins/lifeboat/config.json from a flash backup, or delete it to start again.');
+        }
+        $merged = $this->app->config->mergeSecrets($incoming, $stored);
+        if (($stored['password'] ?? '') === '' && ($merged['password'] ?? '') !== '') {
+            $this->checkPasswordFits($merged);
+        }
+        $saved = $this->app->config->save($merged);
         $this->app->schedule->apply($saved);
         return ['config' => $this->app->config->redact($saved), 'nextBackup' => Schedule::next($saved, time())];
     }
@@ -88,11 +103,15 @@ final class Api
     {
         [$destination, $password] = $this->resolveDestination($payload);
         $restic = $this->app->destinations->restic($destination, $password !== '' ? $password : 'connection-test-only');
-        if (!$restic->exists()) {
+        $found = $restic->probe();
+        if ($found === Restic::MISSING) {
             return ['ok' => true, 'hasBackups' => false, 'message' => 'Connected. There are no backups here yet.'];
         }
         if ($password === '') {
-            return ['ok' => true, 'hasBackups' => true, 'message' => 'Connected. This destination already holds Lifeboat backups.'];
+            return ['ok' => true, 'hasBackups' => true, 'message' => 'Connected. This destination already holds backups. You will need the password they were made with.'];
+        }
+        if ($found === Restic::WRONG_PASSWORD) {
+            throw new InvalidArgumentException('Connected, but the encryption password is wrong for the backups already stored here.');
         }
         $count = count($restic->snapshots([Restic::TAG, Restic::itemTag(Manifest::ITEM_ID)]));
         return ['ok' => true, 'hasBackups' => true, 'message' => "Connected. Found $count backup" . ($count === 1 ? '' : 's') . ' here.'];
@@ -179,7 +198,8 @@ final class Api
     {
         [$destination, $password] = $this->resolveDestination($payload, true);
         $items = array_values(array_filter(array_map('strval', (array) ($payload['items'] ?? []))));
-        $adopt = !empty($payload['adoptConfig']);
+        // Taking over the settings stored in a backup is only for a server that has none of its own.
+        $adopt = !empty($payload['adoptConfig']) && empty($this->app->config->load()['setupComplete']);
         if ($items === [] && !$adopt) {
             throw new InvalidArgumentException('Choose at least one item to restore.');
         }
@@ -288,6 +308,25 @@ final class Api
     }
 
     /**
+     * Refuses a new password that cannot open backups already stored at a destination.
+     * Without this the password would be locked in and every backup would fail.
+     *
+     * @param array<string,mixed> $config
+     */
+    private function checkPasswordFits(array $config): void
+    {
+        foreach ((array) ($config['destinations'] ?? []) as $dest) {
+            if (!is_array($dest) || (array_key_exists('enabled', $dest) && empty($dest['enabled']))) {
+                continue;
+            }
+            $restic = $this->app->destinations->restic($dest, (string) $config['password']);
+            if ($restic->probe() === Restic::WRONG_PASSWORD) {
+                throw new InvalidArgumentException(($dest['name'] ?? 'The destination') . ' already holds backups made with a different password. Enter that password, or choose an empty folder or bucket.');
+            }
+        }
+    }
+
+    /**
      * @param array<string,mixed> $payload
      */
     private static function snapshotId(array $payload): string
@@ -316,7 +355,14 @@ final class Api
         }
         flock($lock, LOCK_UN);
         fclose($lock);
-        @unlink($this->app->paths->jobFile());
+        // Shown until the worker writes its own progress, so the UI never sees a gap.
+        Files::writeJson($this->app->paths->jobFile(), ['id' => '', 'type' => $args[0], 'status' => 'running', 'starting' => time(),
+            'started' => time(), 'finished' => null, 'pid' => 0, 'step' => 'Starting', 'itemIndex' => 0, 'itemCount' => 0,
+            'percent' => 0, 'bytesDone' => 0, 'bytesTotal' => 0, 'log' => []]);
+        if ($this->launcher !== null) {
+            ($this->launcher)($args);
+            return;
+        }
         $command = 'setsid ' . escapeshellarg($this->app->paths->pluginDir . '/bin/lifeboat-worker');
         foreach ($args as $arg) {
             $command .= ' ' . escapeshellarg($arg);

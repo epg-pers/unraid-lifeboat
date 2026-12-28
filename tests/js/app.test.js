@@ -298,3 +298,126 @@ test('text from the server is never treated as HTML', async () => {
   assert.match(app.text(), /<img src=x/);
   app.close();
 });
+
+test('editing a destination after testing it requires a new test', async () => {
+  const app = await start({ bootstrap: () => bootData(), testDestination: () => ({ ok: true, hasBackups: false, message: 'Connected.' }) });
+  await app.click('Get started');
+  app.root.querySelectorAll('.lb-provider')[0].click();
+  await app.settle();
+  await app.click('Test connection');
+  assert.match(app.text(), /Connected\./);
+  const bucket = app.root.querySelectorAll('.lb-form input')[1];
+  bucket.value = 'another-bucket';
+  bucket.dispatchEvent(new app.window.Event('input', { bubbles: true }));
+  assert.match(app.text(), /Test the connection again/);
+  await app.click('Continue');
+  assert.match(app.text(), /Where should backups go/, 'an untested destination cannot be carried forward');
+  app.close();
+});
+
+test('a refused password at the end of setup is shown and nothing is lost', async () => {
+  const app = await start({
+    bootstrap: () => bootData(),
+    testDestination: () => ({ ok: true, hasBackups: true, message: 'Connected. This destination already holds backups.' }),
+    saveConfig: () => { throw new Error('Cloudflare R2 already holds backups made with a different password.'); },
+  });
+  await app.click('Get started');
+  app.root.querySelectorAll('.lb-provider')[0].click();
+  await app.settle();
+  await app.click('Test connection');
+  assert.match(app.text(), /a different one will be refused/);
+  await app.click('Continue');
+  await app.click('Continue');
+  await app.click('Continue');
+  app.type('#lb-pw', 'correct horse battery');
+  app.type('#lb-pw2', 'correct horse battery');
+  app.root.querySelector('.lb-form input[type=checkbox]').click();
+  await app.click('Finish setup');
+  assert.match(app.text(), /made with a different password/);
+  assert.match(app.text(), /Choose an encryption password/, 'still on the password step');
+  app.close();
+});
+
+test('damaged settings are reported instead of offering a fresh setup', async () => {
+  const app = await start({ bootstrap: () => bootData({ configUnreadable: true }) });
+  assert.match(app.text(), /saved settings cannot be read/);
+  assert.doesNotMatch(app.text(), /Get started/);
+  app.close();
+});
+
+test('a failed list of backups can be retried', async () => {
+  let attempts = 0;
+  const app = await start({
+    bootstrap: () => configured(),
+    stats: () => ({ bytes: 0, snapshots: 0, monthlyUsd: null }),
+    runs: () => { attempts++; if (attempts === 1) throw new Error('Could not reach the storage provider.'); return { runs: [] }; },
+  });
+  await app.click('Restore');
+  await app.settle();
+  assert.match(app.text(), /Could not reach the storage provider/);
+  await app.click('Try again');
+  await app.settle();
+  assert.match(app.text(), /no backups at this destination yet/);
+  app.close();
+});
+
+test('the size of a destination is asked for once, not on every redraw', async () => {
+  const app = await start({ bootstrap: () => configured(), stats: () => new Promise(() => {}) });
+  await app.click('Settings');
+  await app.click('Dashboard');
+  await app.click('Settings');
+  await app.click('Dashboard');
+  assert.equal(app.calls.filter((c) => c.action === 'stats').length, 1);
+  app.close();
+});
+
+test('a failed disaster restore offers another go instead of a dead end', async () => {
+  let job = { type: 'restore', status: 'running', step: 'Restoring', percent: 10, started: 1, log: [], itemIndex: 1, itemCount: 1, bytesDone: 0, bytesTotal: 0 };
+  const app = await start({
+    bootstrap: () => bootData({ job }),
+    runs: () => ({ runs: [{ snapshot: 'abcdef1234', time: 1800000000 }] }),
+    run: () => ({ created: '', hostname: 'old', unraidVersion: '7', items: [{ id: 'flash', type: 'flash', name: 'Unraid settings', paths: [], presentHere: true, hasTemplate: false }] }),
+    restore: () => ({ started: true }),
+    job: () => ({ job }),
+  });
+  job = null;
+  await app.click('Restore');
+  app.root.querySelectorAll('.lb-provider')[0].click();
+  await app.settle();
+  await app.click('Find my backups');
+  await app.click('Restore everything selected');
+  Array.from(app.window.document.querySelectorAll('.lb-dialog button')).find((b) => b.textContent === 'Restore').click();
+  await app.settle();
+  job = { type: 'restore', status: 'failed', step: 'The destination did not respond in time.', percent: 100, started: 1, finished: 2, log: [], itemIndex: 0, itemCount: 1, bytesDone: 0, bytesTotal: 0 };
+  await new Promise((resolve) => setTimeout(resolve, 1700));
+  assert.match(app.text(), /The restore did not finish/);
+  await app.click('Try again');
+  assert.match(app.text(), /Connect to your backups/);
+  app.close();
+});
+
+test('the confirmation dialog keeps the keyboard inside and gives focus back', async () => {
+  const app = await start({
+    bootstrap: () => configured(),
+    stats: () => ({ bytes: 0, snapshots: 0, monthlyUsd: null }),
+    runs: () => ({ runs: [{ snapshot: 'abcdef1234', time: 1800000000 }] }),
+    run: () => ({ created: '', hostname: 't', unraidVersion: '7', items: [{ id: 'flash', type: 'flash', name: 'Unraid settings', paths: [], presentHere: true, hasTemplate: false }] }),
+  });
+  await app.click('Restore');
+  await app.settle();
+  app.root.querySelector('.lb-items .lb-item > label.lb-check input').click();
+  const trigger = Array.from(app.root.querySelectorAll('button')).find((b) => b.textContent === 'Restore selected');
+  trigger.focus();
+  trigger.click();
+  await app.settle();
+  const doc = app.window.document;
+  const buttons = doc.querySelectorAll('.lb-dialog button');
+  assert.equal(doc.activeElement, buttons[0], 'focus starts on Cancel, the safe choice');
+  buttons[buttons.length - 1].focus();
+  doc.querySelector('.lb-overlay').dispatchEvent(new app.window.KeyboardEvent('keydown', { key: 'Tab', bubbles: true }));
+  assert.equal(doc.activeElement, buttons[0], 'Tab wraps round inside the dialog');
+  doc.querySelector('.lb-overlay').dispatchEvent(new app.window.KeyboardEvent('keydown', { key: 'Escape', bubbles: true }));
+  await app.settle();
+  assert.equal(doc.querySelector('.lb-dialog'), null);
+  app.close();
+});

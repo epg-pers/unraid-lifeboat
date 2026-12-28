@@ -13,6 +13,10 @@ final class ProcessRunner implements Runner
 {
     public const CANCELLED = 130;
     public const TIMED_OUT = 124;
+    /** Seconds a cancelled process gets to exit cleanly before it is killed. */
+    private const GRACE = 20;
+    /** Error output is kept for messages; anything beyond this is noise. */
+    private const MAX_STDERR = 262144;
 
     /** @var (callable():bool)|null */
     private $shouldStop;
@@ -44,6 +48,8 @@ final class ProcessRunner implements Runner
         $err = '';
         $pending = '';
         $cancelled = false;
+        $cancelledAt = 0.0;
+        $killed = false;
         $timedOut = false;
         $deadline = $timeout > 0 ? microtime(true) + $timeout : null;
         $open = [1 => $pipes[1], 2 => $pipes[2]];
@@ -61,22 +67,28 @@ final class ProcessRunner implements Runner
                     unset($open[$isOut ? 1 : 2]);
                     continue;
                 }
-                if ($isOut) {
+                if (!$isOut) {
+                    $err = substr($err . $chunk, -self::MAX_STDERR);
+                } elseif ($onLine === null) {
                     $out .= $chunk;
-                    if ($onLine !== null) {
-                        $pending .= $chunk;
-                        while (($pos = strpos($pending, "\n")) !== false) {
-                            $onLine(substr($pending, 0, $pos));
-                            $pending = substr($pending, $pos + 1);
-                        }
-                    }
                 } else {
-                    $err .= $chunk;
+                    // Streamed output is handed on line by line and never kept:
+                    // a long backup prints progress for hours.
+                    $pending .= $chunk;
+                    while (($pos = strpos($pending, "\n")) !== false) {
+                        $onLine(substr($pending, 0, $pos));
+                        $pending = substr($pending, $pos + 1);
+                    }
                 }
             }
             if (!$cancelled && !$timedOut && $this->shouldStop !== null && ($this->shouldStop)()) {
                 $cancelled = true;
+                $cancelledAt = microtime(true);
                 proc_terminate($proc, 15);
+            }
+            if ($cancelled && !$killed && microtime(true) - $cancelledAt > self::GRACE) {
+                $killed = true;
+                proc_terminate($proc, 9);
             }
             if (!$cancelled && !$timedOut && $deadline !== null && microtime(true) > $deadline) {
                 $timedOut = true;

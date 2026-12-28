@@ -12,6 +12,12 @@ use RuntimeException;
  */
 final class DockerHost implements ContainerHost
 {
+    // A hung Docker daemon must not hold the job lock for ever.
+    private const QUICK = 60;
+    private const SLOW = 300;
+    /** Recreating a container may pull its image. */
+    private const PULL = 3600;
+
     public function __construct(
         private readonly Runner $runner,
         private readonly string $rebuildScript = '/usr/local/emhttp/plugins/dynamix.docker.manager/scripts/rebuild_container',
@@ -20,7 +26,7 @@ final class DockerHost implements ContainerHost
 
     public function containers(): array
     {
-        $names = $this->runner->run(['docker', 'ps', '-a', '--format', '{{.Names}}']);
+        $names = $this->runner->run(['docker', 'ps', '-a', '--format', '{{.Names}}'], [], null, null, self::QUICK);
         if (!$names->ok()) {
             throw new RuntimeException('Docker is not running: ' . $names->errorLine());
         }
@@ -28,7 +34,10 @@ final class DockerHost implements ContainerHost
         if ($list === []) {
             return [];
         }
-        $inspect = $this->runner->run(array_merge(['docker', 'inspect'], $list));
+        $inspect = $this->runner->run(array_merge(['docker', 'inspect'], $list), [], null, null, self::QUICK);
+        if (!$inspect->ok()) {
+            throw new RuntimeException('Docker could not describe its containers: ' . $inspect->errorLine());
+        }
         $out = [];
         foreach ((array) json_decode($inspect->stdout, true) as $c) {
             $mounts = [];
@@ -58,18 +67,18 @@ final class DockerHost implements ContainerHost
 
     public function stop(string $name, int $timeoutSeconds): void
     {
-        $this->must($this->runner->run(['docker', 'stop', '-t', (string) $timeoutSeconds, $name]), "stop $name");
+        $this->must($this->runner->run(['docker', 'stop', '-t', (string) $timeoutSeconds, $name], [], null, null, $timeoutSeconds + self::QUICK), "stop $name");
     }
 
     public function start(string $name): void
     {
-        $this->must($this->runner->run(['docker', 'start', $name]), "start $name");
+        $this->must($this->runner->run(['docker', 'start', $name], [], null, null, self::SLOW), "start $name");
     }
 
     public function recreate(string $name): void
     {
-        $result = $this->runner->run(['php', $this->rebuildScript, $name]);
-        $exists = $this->runner->run(['docker', 'inspect', '--format', '{{.Name}}', $name]);
+        $result = $this->runner->run(['php', $this->rebuildScript, $name], [], null, null, self::PULL);
+        $exists = $this->runner->run(['docker', 'inspect', '--format', '{{.Name}}', $name], [], null, null, self::QUICK);
         if (!$exists->ok()) {
             throw new RuntimeException("Could not create $name from its template: " . $result->errorLine());
         }
@@ -77,10 +86,10 @@ final class DockerHost implements ContainerHost
 
     public function networks(): array
     {
-        $ls = $this->runner->run(['docker', 'network', 'ls', '--filter', 'type=custom', '--format', '{{.Name}}']);
+        $ls = $this->runner->run(['docker', 'network', 'ls', '--filter', 'type=custom', '--format', '{{.Name}}'], [], null, null, self::QUICK);
         $out = [];
         foreach (array_filter(array_map('trim', explode("\n", $ls->stdout))) as $name) {
-            $inspect = $this->runner->run(['docker', 'network', 'inspect', $name]);
+            $inspect = $this->runner->run(['docker', 'network', 'inspect', $name], [], null, null, self::QUICK);
             $net = ((array) json_decode($inspect->stdout, true))[0] ?? null;
             // Unraid creates its own macvlan/ipvlan networks (br0, eth0...) from its network settings.
             if (!is_array($net) || ($net['Driver'] ?? '') !== 'bridge') {
@@ -107,7 +116,7 @@ final class DockerHost implements ContainerHost
             array_push($argv, '--gateway', $network['gateway']);
         }
         $argv[] = $network['name'];
-        $this->must($this->runner->run($argv), "create network {$network['name']}");
+        $this->must($this->runner->run($argv, [], null, null, self::QUICK), "create network {$network['name']}");
     }
 
     private function must(ProcResult $result, string $what): void

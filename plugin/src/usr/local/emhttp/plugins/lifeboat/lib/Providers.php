@@ -34,6 +34,11 @@ final class Providers
         return array_values($this->definitions);
     }
 
+    public function has(string $id): bool
+    {
+        return isset($this->definitions[$id]);
+    }
+
     /**
      * @return array<string,mixed>
      */
@@ -68,8 +73,10 @@ final class Providers
     public function validate(string $id, array $settings): array
     {
         $clean = [];
+        $labels = [];
         foreach ($this->get($id)['fields'] as $field) {
             $key = (string) $field['key'];
+            $labels[$key] = (string) $field['label'];
             $value = trim((string) ($settings[$key] ?? ''));
             if ($value === '' && isset($field['default'])) {
                 $value = (string) $field['default'];
@@ -88,8 +95,14 @@ final class Providers
                 throw new InvalidArgumentException('The folder may only contain letters, numbers, dots, dashes, underscores and slashes.');
             }
         }
-        if (isset($clean['endpoint']) && preg_match('#^https?://[^\s/]+#', $clean['endpoint']) !== 1) {
-            throw new InvalidArgumentException('The endpoint must start with http:// or https://');
+        // These become part of the address the backup engine connects to.
+        foreach (['account_id', 'bucket', 'region'] as $key) {
+            if (isset($clean[$key]) && preg_match('/^[A-Za-z0-9._-]*$/', $clean[$key]) !== 1) {
+                throw new InvalidArgumentException($labels[$key] . ' may only contain letters, numbers, dots, dashes and underscores.');
+            }
+        }
+        if (isset($clean['endpoint']) && preg_match('#^https?://[A-Za-z0-9.-]+(:[0-9]{1,5})?(/[A-Za-z0-9._~/-]*)?$#', $clean['endpoint']) !== 1) {
+            throw new InvalidArgumentException('The endpoint must be an address starting with http:// or https://');
         }
         if (isset($clean['path']) && !str_starts_with($clean['path'], '/')) {
             throw new InvalidArgumentException('The folder must be a full path starting with /');

@@ -102,7 +102,7 @@
 #lifeboat-app summary { cursor: pointer; font-size: 13px; opacity: 0.85; }
 #lifeboat-app details.lb-item { display: block; }
 #lifeboat-app details.lb-item > .lb-sub { padding: 12px 0 4px; }
-.lb-dot { display: inline-block; width: 8px; height: 8px; border-radius: 50%; background: var(--lb-good); margin-left: 8px; vertical-align: middle; }
+.lb-running { margin-left: 8px; padding: 1px 8px; border-radius: 99px; font-size: 11px; font-weight: 600; color: var(--lb-good); border: 1px solid var(--lb-good); vertical-align: middle; }
 
 /* Dashboard */
 .lb-health { display: flex; align-items: center; gap: 18px; flex-wrap: wrap; }

@@ -32,22 +32,52 @@ final class Restic
     ) {
     }
 
+    public const MISSING = 'missing';
+    public const READY = 'ready';
+    public const WRONG_PASSWORD = 'wrong-password';
+
     public static function itemTag(string $itemId): string
     {
         return 'item=' . $itemId;
     }
 
-    public function exists(): bool
+    public static function runTag(string $runId): string
+    {
+        return 'run=' . $runId;
+    }
+
+    /**
+     * Looks at the destination without changing it.
+     *
+     * @return self::MISSING|self::READY|self::WRONG_PASSWORD
+     */
+    public function probe(): string
     {
         $result = $this->exec(['cat', 'config'], null, null, $this->quickTimeout);
         if ($result->ok()) {
-            return true;
+            return self::READY;
+        }
+        if ($result->code === 12) {
+            return self::WRONG_PASSWORD;
+        }
+        // A missing bucket must be reported, not treated as an empty destination.
+        if (preg_match('/NoSuchBucket|bucket does not exist/i', $result->stderr) === 1) {
+            throw new ResticException(self::explain($result));
         }
         // Exit code 10 means "repository does not exist"; anything else is a real error.
-        if ($result->code === 10 || preg_match('/does not exist|Is there a repository at|key does not exist|no such file/i', $result->stderr) === 1) {
-            return false;
+        if ($result->code === 10 || preg_match('/Is there a repository at|key does not exist|no such file or directory/i', $result->stderr) === 1) {
+            return self::MISSING;
         }
         throw new ResticException(self::explain($result));
+    }
+
+    public function exists(): bool
+    {
+        return match ($this->probe()) {
+            self::READY => true,
+            self::MISSING => false,
+            default => throw new ResticException('The encryption password is wrong for this destination.'),
+        };
     }
 
     public function init(): void
@@ -61,9 +91,9 @@ final class Restic
      * @param (callable(array<string,mixed>):void)|null $onProgress
      * @return array{snapshot:string,bytesAdded:int,bytesTotal:int,files:int,partial:bool,errors:list<string>}
      */
-    public function backup(string $itemId, array $paths, array $excludes = [], ?callable $onProgress = null): array
+    public function backup(string $runId, string $itemId, array $paths, array $excludes = [], ?callable $onProgress = null): array
     {
-        $args = ['backup', '--json', '--host', self::HOST, '--tag', self::TAG, '--tag', self::itemTag($itemId)];
+        $args = ['backup', '--json', '--host', self::HOST, '--tag', self::TAG, '--tag', self::itemTag($itemId), '--tag', self::runTag($runId)];
         foreach ($excludes as $pattern) {
             $args[] = '--exclude';
             $args[] = $pattern;
@@ -82,9 +112,9 @@ final class Restic
      *
      * @return array{snapshot:string,bytesAdded:int,bytesTotal:int,files:int,partial:bool,errors:list<string>}
      */
-    public function backupDocument(string $itemId, string $filename, string $content): array
+    public function backupDocument(string $runId, string $itemId, string $filename, string $content): array
     {
-        $args = ['backup', '--json', '--host', self::HOST, '--tag', self::TAG, '--tag', self::itemTag($itemId),
+        $args = ['backup', '--json', '--host', self::HOST, '--tag', self::TAG, '--tag', self::itemTag($itemId), '--tag', self::runTag($runId),
             '--stdin', '--stdin-filename', $filename];
         return $this->runBackup($args, $content, null);
     }
@@ -158,7 +188,7 @@ final class Restic
 
     public function dump(string $snapshot, string $file): string
     {
-        return $this->must($this->exec(['dump', $snapshot, $file], null, null, $this->quickTimeout * 5))->stdout;
+        return $this->must($this->exec(['dump', '--', $snapshot, $file], null, null, $this->quickTimeout * 5))->stdout;
     }
 
     /**
@@ -167,7 +197,7 @@ final class Restic
      */
     public function restore(string $snapshot, string $target, array $includes = [], bool $verify = false, ?callable $onProgress = null): void
     {
-        $args = ['restore', $snapshot, '--json', '--target', $target];
+        $args = ['restore', '--json', '--target', $target];
         foreach ($includes as $path) {
             $args[] = '--include';
             $args[] = $path;
@@ -175,6 +205,7 @@ final class Restic
         if ($verify) {
             $args[] = '--verify';
         }
+        array_push($args, '--', $snapshot);
         $this->must($this->exec($args, null, static function (string $line) use ($onProgress): void {
             $msg = json_decode($line, true);
             if (is_array($msg) && ($msg['message_type'] ?? '') === 'status' && $onProgress !== null) {
@@ -188,13 +219,17 @@ final class Restic
     }
 
     /**
-     * Applies the retention policy to every item and removes unreferenced data.
+     * Applies the retention policy to whole backup runs, so a run that is still
+     * listed can always be restored in full.
+     *
+     * The policy is applied to the run indexes (manifests). Item snapshots are
+     * then kept or removed with the run they belong to.
      *
      * @param array{daily:int,weekly:int,monthly:int} $keep
      */
     public function forget(array $keep): void
     {
-        $args = ['forget', '--tag', self::TAG, '--group-by', 'tags', '--prune', '--keep-daily', (string) max(1, $keep['daily'])];
+        $args = ['forget', '--tag', self::TAG . ',' . self::itemTag(Manifest::ITEM_ID), '--group-by', '', '--keep-daily', (string) max(1, $keep['daily'])];
         if ($keep['weekly'] > 0) {
             array_push($args, '--keep-weekly', (string) $keep['weekly']);
         }
@@ -202,11 +237,42 @@ final class Restic
             array_push($args, '--keep-monthly', (string) $keep['monthly']);
         }
         $this->must($this->exec($args));
+
+        $keptRuns = [];
+        $candidates = [];
+        foreach ($this->snapshots([self::TAG]) as $snap) {
+            $run = null;
+            foreach ($snap['tags'] as $tag) {
+                if (str_starts_with($tag, 'run=')) {
+                    $run = $tag;
+                }
+            }
+            if ($run === null) {
+                continue; // made before runs were tagged: left alone
+            }
+            if (in_array(self::itemTag(Manifest::ITEM_ID), $snap['tags'], true)) {
+                $keptRuns[$run] = true;
+            } else {
+                $candidates[$snap['id']] = $run;
+            }
+        }
+        $orphans = array_keys(array_filter($candidates, static fn (string $run): bool => !isset($keptRuns[$run])));
+        foreach (array_chunk($orphans, 200) as $chunk) {
+            $this->must($this->exec(array_merge(['forget', '--'], $chunk)));
+        }
+        $this->must($this->exec(['prune']));
     }
 
-    public function check(): void
+    /**
+     * @param string $readSubset also read back this share of the stored data, such as "2%"
+     */
+    public function check(string $readSubset = ''): void
     {
-        $this->must($this->exec(['check']));
+        $args = ['check'];
+        if ($readSubset !== '') {
+            $args[] = '--read-data-subset=' . $readSubset;
+        }
+        $this->must($this->exec($args));
     }
 
     /**
@@ -214,11 +280,12 @@ final class Restic
      */
     public function stats(): array
     {
-        $result = $this->must($this->exec(['stats', '--mode', 'raw-data', '--json']));
+        $result = $this->must($this->exec(['stats', '--mode', 'raw-data', '--json'], null, null, $this->quickTimeout * 5));
         $data = (array) json_decode($result->stdout, true);
         return ['bytes' => (int) ($data['total_size'] ?? 0), 'snapshots' => (int) ($data['snapshots_count'] ?? 0)];
     }
 
+    /** Removes locks left behind by a process that no longer exists. Locks still in use are kept. */
     public function unlock(): void
     {
         $this->exec(['unlock'], null, null, $this->quickTimeout);
@@ -237,7 +304,7 @@ final class Restic
             $argv[] = $option;
         }
         array_push($argv, ...$args);
-        return $this->runner->run($argv, $this->env + ['RESTIC_PASSWORD' => $this->password], $stdin, $onLine, $timeout);
+        return $this->runner->run($argv, $this->env + ['RESTIC_PASSWORD' => $this->password, 'RESTIC_PROGRESS_FPS' => '1'], $stdin, $onLine, $timeout);
     }
 
     private function must(ProcResult $result): ProcResult
@@ -251,22 +318,45 @@ final class Restic
     /**
      * Turns restic's errors into something a person can act on.
      *
+     * Only the error stream is read: standard output is progress data and
+     * would match almost any pattern.
+     *
      * @param list<string> $errors
      */
     private static function explain(ProcResult $result, array $errors = []): string
     {
-        $text = $result->stderr . "\n" . $result->stdout;
+        $text = self::errorText($result->stderr);
+        $last = trim((string) strrchr("\n" . trim($text), "\n"));
         return match (true) {
             $result->code === 130 => 'Cancelled.',
             $result->code === 124 => 'The destination did not respond in time.',
             $result->code === 12 || str_contains($text, 'wrong password') => 'The encryption password is wrong for this destination.',
             $result->code === 11 || str_contains($text, 'unable to create lock') => 'The destination is locked by another backup. Try again in a few minutes.',
-            preg_match('/InvalidAccessKeyId|SignatureDoesNotMatch|Access Denied|AccessDenied|Unauthorized|403 Forbidden|401/i', $text) === 1 => 'The storage provider rejected the access keys.',
             preg_match('/NoSuchBucket|bucket does not exist/i', $text) === 1 => 'That bucket does not exist.',
-            preg_match('/no such host|dial tcp|connection refused|i\/o timeout|network is unreachable/i', $text) === 1 => 'Could not reach the storage provider. Check the internet connection and the endpoint.',
+            preg_match('/InvalidAccessKeyId|SignatureDoesNotMatch|Access ?Denied|\\b(401 Unauthorized|403 Forbidden)\\b/i', $text) === 1 => 'The storage provider rejected the access keys.',
+            preg_match('/no such host|dial tcp|connection refused|i\\/o timeout|network is unreachable/i', $text) === 1 => 'Could not reach the storage provider. Check the internet connection and the endpoint.',
             $result->code === 10 => 'No Lifeboat backups were found at this destination.',
+            preg_match('/no space left on device/i', $text) === 1 => 'The disk is full.',
             $errors !== [] => $errors[0],
-            default => $result->errorLine(),
+            $last !== '' => $last,
+            default => 'The backup engine stopped with code ' . $result->code . '.',
         };
+    }
+
+    /**
+     * In JSON mode restic reports failures as JSON lines; this reduces them to their messages.
+     */
+    private static function errorText(string $stderr): string
+    {
+        $lines = [];
+        foreach (explode("\n", $stderr) as $line) {
+            $line = trim($line);
+            if ($line === '') {
+                continue;
+            }
+            $msg = $line[0] === '{' ? json_decode($line, true) : null;
+            $lines[] = is_array($msg) && isset($msg['message']) && is_string($msg['message']) ? $msg['message'] : $line;
+        }
+        return implode("\n", $lines);
     }
 }

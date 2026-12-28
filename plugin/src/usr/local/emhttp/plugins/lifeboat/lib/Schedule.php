@@ -29,6 +29,8 @@ final class Schedule
         }
         if (!empty($config['setupComplete'])) {
             $lines[] = "30 12 * * * $worker watchdog >/dev/null 2>&1";
+            // Starts containers and puts data back if a job was killed part way through.
+            $lines[] = "*/5 * * * * $worker recover >/dev/null 2>&1";
         }
         return implode("\n", $lines) . "\n";
     }

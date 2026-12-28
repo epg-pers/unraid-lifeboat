@@ -15,6 +15,7 @@ final class Maintenance
 {
     private const WEEK = 7 * 86400;
     private const MONTH = 30 * 86400;
+    private const TEST_RESTORE_LIMIT = 512 * 1024 * 1024;
 
     public function __construct(
         private readonly Paths $paths,
@@ -37,6 +38,9 @@ final class Maintenance
         if (!empty($config['verify']['checkWeekly']) && $now - (int) ($record['lastCheck'] ?? 0) >= self::WEEK) {
             $state->step('Checking backup integrity');
             $problems = $this->check($config);
+            if (is_file($this->paths->cancelFile())) {
+                return $report; // cancelled part way: nothing was learned, so nothing is recorded
+            }
             $record['lastCheck'] = $now;
             $record['lastCheckOk'] = $problems === [];
             $report[] = $problems === [] ? 'Integrity check passed.' : 'Integrity check FAILED: ' . implode('; ', $problems);
@@ -47,6 +51,9 @@ final class Maintenance
         if (!empty($config['verify']['testRestoreMonthly']) && $now - (int) ($record['lastTestRestore'] ?? 0) >= self::MONTH) {
             $state->step('Test-restoring one item');
             $result = $this->testRestore($config, (int) ($record['testRestoreCount'] ?? 0));
+            if (is_file($this->paths->cancelFile())) {
+                return $report;
+            }
             $record['lastTestRestore'] = $now;
             $record['testRestoreCount'] = (int) ($record['testRestoreCount'] ?? 0) + 1;
             $record['lastTestRestoreOk'] = $result['ok'];
@@ -112,15 +119,18 @@ final class Maintenance
                 if ($latest === []) {
                     continue;
                 }
-                // Prefer something small enough to restore into memory-backed scratch space.
-                $small = array_filter($latest, static fn (array $s): bool => $s['size'] > 0 && $s['size'] < 512 * 1024 * 1024);
-                $pool = $small !== [] ? $small : $latest;
+                // The scratch space is in memory, so only an item known to be small is restored into it.
+                $pool = array_filter($latest, static fn (array $s): bool => $s['size'] > 0 && $s['size'] < self::TEST_RESTORE_LIMIT);
+                if ($pool === []) {
+                    $restic->check('2%');
+                    return ['ok' => true, 'item' => '', 'message' => "Every item is too large to test-restore in memory, so a sample of the stored data at {$dest['name']} was read back and verified instead."];
+                }
                 ksort($pool);
                 $itemId = array_keys($pool)[$rotation % count($pool)];
                 $restic->restore($pool[$itemId]['id'], $target, [], true);
                 return ['ok' => true, 'item' => $itemId, 'message' => "Test restore of $itemId from {$dest['name']} succeeded."];
             }
-            return ['ok' => false, 'item' => '', 'message' => 'There was nothing to test-restore yet.'];
+            return ['ok' => true, 'item' => '', 'message' => 'There is nothing to test-restore yet.'];
         } catch (Throwable $e) {
             return ['ok' => false, 'item' => '', 'message' => 'Test restore failed: ' . $e->getMessage()];
         } finally {

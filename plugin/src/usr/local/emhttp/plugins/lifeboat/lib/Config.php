@@ -15,6 +15,7 @@ final class Config
 {
     public const VERSION = 1;
     public const MIN_PASSWORD_LENGTH = 12;
+    public const CONTAINER_NAME = '/^[A-Za-z0-9][A-Za-z0-9_.-]*$/';
 
     public function __construct(private readonly Paths $paths, private readonly Providers $providers)
     {
@@ -42,6 +43,15 @@ final class Config
     public function exists(): bool
     {
         return is_file($this->paths->configFile());
+    }
+
+    /**
+     * True when a settings file exists but cannot be understood. It must never
+     * be mistaken for a fresh install: setting up again would choose a new password.
+     */
+    public function unreadable(): bool
+    {
+        return $this->exists() && Files::readJson($this->paths->configFile()) === null;
     }
 
     /**
@@ -195,6 +205,12 @@ final class Config
         $config['hasPassword'] = ($config['password'] ?? '') !== '';
         $config['password'] = '';
         foreach ($config['destinations'] as &$dest) {
+            if (!$this->providers->has((string) ($dest['provider'] ?? ''))) {
+                // A provider this version does not know: nothing in it can be shown safely.
+                $dest['settings'] = [];
+                $dest['unknownProvider'] = true;
+                continue;
+            }
             foreach ($this->providers->secretFields((string) $dest['provider']) as $key) {
                 $dest['secretsSet'][$key] = ($dest['settings'][$key] ?? '') !== '';
                 $dest['settings'][$key] = '';
@@ -223,7 +239,7 @@ final class Config
         }
         foreach ((array) ($incoming['destinations'] ?? []) as $i => $dest) {
             $old = $storedById[(string) ($dest['id'] ?? '')] ?? null;
-            if ($old === null || ($old['provider'] ?? '') !== ($dest['provider'] ?? '')) {
+            if ($old === null || ($old['provider'] ?? '') !== ($dest['provider'] ?? '') || !$this->providers->has((string) ($dest['provider'] ?? ''))) {
                 continue;
             }
             foreach ($this->providers->secretFields((string) $dest['provider']) as $key) {

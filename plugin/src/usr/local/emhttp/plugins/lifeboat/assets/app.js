@@ -9,7 +9,7 @@
   const CSRF = root.dataset.csrf || '';
   const API = root.dataset.api || '/plugins/lifeboat/api.php';
   const WEEKDAYS = ['Sunday', 'Monday', 'Tuesday', 'Wednesday', 'Thursday', 'Friday', 'Saturday'];
-  const S = { boot: null, tab: 'dashboard', mode: 'main', wizard: null, restore: null, settings: null, stats: {}, kit: null, showLog: false, polling: null, loadError: '' };
+  const S = { boot: null, tab: 'dashboard', mode: 'main', wizard: null, restore: null, settings: null, stats: {}, statsPending: {}, kit: null, showLog: false, polling: null, loadError: '' };
 
   // ---------- plumbing ----------
 
@@ -87,8 +87,10 @@
 
   function confirmDialog(title, body, confirmLabel, danger) {
     return new Promise(function (resolve) {
+      const opener = document.activeElement;
       const close = function (answer) {
         overlay.remove();
+        if (opener && document.contains(opener)) opener.focus();
         resolve(answer);
       };
       const overlay = el('div', { class: 'lb-overlay', role: 'dialog', 'aria-modal': 'true', 'aria-label': title },
@@ -98,7 +100,16 @@
           el('div', { class: 'lb-actions' },
             el('button', { type: 'button', class: 'lb-btn lb-btn-secondary', onclick: function () { close(false); } }, 'Cancel'),
             el('button', { type: 'button', class: 'lb-btn ' + (danger ? 'lb-btn-danger' : 'lb-btn-primary'), onclick: function () { close(true); } }, confirmLabel))));
-      overlay.addEventListener('keydown', function (e) { if (e.key === 'Escape') close(false); });
+      overlay.addEventListener('keydown', function (e) {
+        if (e.key === 'Escape') close(false);
+        if (e.key !== 'Tab') return;
+        // Keep the keyboard inside the dialog while it is open.
+        const stops = overlay.querySelectorAll('button');
+        const first = stops[0];
+        const last = stops[stops.length - 1];
+        if (e.shiftKey && document.activeElement === first) { e.preventDefault(); last.focus(); }
+        else if (!e.shiftKey && document.activeElement === last) { e.preventDefault(); first.focus(); }
+      });
       document.body.appendChild(overlay);
       overlay.querySelector('.lb-btn-secondary').focus();
     });
@@ -139,7 +150,8 @@
     try {
       S.boot = await api('bootstrap');
       S.loadError = '';
-      S.mode = S.boot.config.setupComplete ? 'main' : (S.mode === 'main' ? 'welcome' : S.mode);
+      const finishingRestore = S.mode === 'disaster' && S.restore && S.restore.started;
+      if (!finishingRestore) S.mode = S.boot.config.setupComplete ? 'main' : (S.mode === 'main' ? 'welcome' : S.mode);
       if (S.boot.job && S.boot.job.status === 'running') startPolling();
     } catch (e) {
       S.loadError = e.message;
@@ -159,6 +171,7 @@
           S.polling = null;
           if (wasRunning) {
             S.stats = {};
+            if (S.restore && !S.restore.disaster) S.restore = null;
             await load();
             return;
           }
@@ -179,7 +192,20 @@
 
   // ---------- shell ----------
 
+  const FOCUSABLE = 'button, input, select, textarea, summary';
+
   function render() {
+    // The page is rebuilt on every change, so remember which control had the keyboard.
+    const before = Array.prototype.indexOf.call(root.querySelectorAll(FOCUSABLE), document.activeElement);
+    const tag = before === -1 ? '' : document.activeElement.tagName;
+    draw();
+    if (before !== -1) {
+      const again = root.querySelectorAll(FOCUSABLE)[before];
+      if (again && again.tagName === tag) again.focus();
+    }
+  }
+
+  function draw() {
     root.replaceChildren();
     if (S.loadError) {
       root.appendChild(card('Lifeboat could not load', [el('p', { text: S.loadError }), button('Try again', load, 'primary')]));
@@ -187,6 +213,13 @@
     }
     if (!S.boot) {
       root.appendChild(el('div', { class: 'lb-loading', text: 'Loading…' }));
+      return;
+    }
+    if (S.boot.configUnreadable) {
+      root.appendChild(card('Lifeboat\'s saved settings cannot be read', [
+        el('p', { text: 'The settings file on the flash drive is damaged. Nothing has been changed. Your backups are safe in your storage.' }),
+        el('p', { text: 'Restore /boot/config/plugins/lifeboat/config.json from a flash backup. If you have none, delete that file and choose "Restore from a backup" with your recovery kit.' }),
+        button('Try again', load, 'primary')]));
       return;
     }
     if (!S.boot.engineReady) {
@@ -208,7 +241,12 @@
     const tabs = [['dashboard', 'Dashboard'], ['restore', 'Restore'], ['settings', 'Settings'], ['kit', 'Recovery kit']];
     const nav = el('nav', { class: 'lb-tabs', role: 'tablist' }, tabs.map(function (t) {
       return el('button', { type: 'button', role: 'tab', 'aria-selected': S.tab === t[0] ? 'true' : 'false',
-        class: 'lb-tab' + (S.tab === t[0] ? ' lb-tab-on' : ''), onclick: function () { S.tab = t[0]; render(); } }, t[1]);
+        class: 'lb-tab' + (S.tab === t[0] ? ' lb-tab-on' : ''), onclick: function () {
+          // Always list backups afresh: one may have finished since the last look.
+          if (t[0] === 'restore' && S.tab !== 'restore') S.restore = null;
+          S.tab = t[0];
+          render();
+        } }, t[1]);
     }), jobChip());
     const view = { dashboard: viewDashboard, restore: viewRestoreTab, settings: viewSettings, kit: viewKit }[S.tab]();
     return el('div', { class: 'lb-wrap' }, nav, view);
@@ -273,7 +311,9 @@
     S.boot.items.forEach(function (i) { inventory[i.id] = i; });
     const rows = Object.keys(items).map(function (id) {
       const item = items[id];
-      const info = inventory[id] || { id: id, type: 'container', name: id.replace('container:', ''), detail: 'This container no longer exists.', dataPaths: item.paths, otherPaths: [] };
+      const info = inventory[id] || (id.indexOf('container:') === 0
+        ? { id: id, type: 'container', name: id.replace('container:', ''), detail: 'This container no longer exists.', dataPaths: item.paths, otherPaths: [] }
+        : { id: id, type: id, name: id === 'flash' ? 'Unraid settings (flash drive)' : 'Virtual machine definitions', detail: 'Not available on this server right now.' });
       const isContainer = info.type === 'container';
       const allPaths = isContainer ? (info.dataPaths || []).concat(info.otherPaths || [], item.paths).filter(function (p, i, a) { return a.indexOf(p) === i; }) : [];
       const details = isContainer ? el('details', { class: 'lb-folders' },
@@ -291,7 +331,7 @@
         el('label', { class: 'lb-item-main' },
           el('input', { type: 'checkbox', checked: item.enabled, 'aria-label': 'Back up ' + info.name, onchange: function (e) { item.enabled = e.target.checked; onChange(); } }),
           el('span', { class: 'lb-item-text' },
-            el('strong', {}, info.name, isContainer && info.running ? el('span', { class: 'lb-dot', title: 'Running' }) : null),
+            el('strong', {}, info.name, isContainer && info.running ? el('span', { class: 'lb-running', text: 'running' }) : null),
             el('span', { class: 'lb-help', text: info.detail || '' }))),
         isContainer ? el('div', { class: 'lb-item-side' },
           select(item, 'mode', [['stop', 'Stop while copying (safest)'], ['live', 'Keep running']], onChange)) : null,
@@ -305,7 +345,10 @@
     update();
     const all = function (value) {
       return function () {
-        Object.keys(items).forEach(function (id) { items[id].enabled = value && (items[id].paths.length > 0 || id.indexOf('container:') !== 0); });
+        Object.keys(items).forEach(function (id) {
+          // "Select all" means everything that can be backed up: not removed containers, not ones with no folders.
+          items[id].enabled = value && !!inventory[id] && (items[id].paths.length > 0 || id.indexOf('container:') !== 0);
+        });
         render();
       };
     };
@@ -340,20 +383,24 @@
       return el('li', { class: i === w.step ? 'lb-step-on' : (i < w.step ? 'lb-step-done' : ''), 'aria-current': i === w.step ? 'step' : false }, name);
     }));
     let body;
-    let canContinue = true;
     if (w.step === 0) {
-      canContinue = !!(w.test && w.test.ok);
       body = [el('h3', { text: 'Where should backups go?' }), providerPicker(w.dest, function () { w.test = null; render(); }),
-        destinationFields(w.dest),
+        // Editing any detail means the earlier test no longer says anything about what will be saved.
+        el('div', { oninput: function () {
+          if (!w.test) return;
+          w.test = null;
+          const status = root.querySelector('.lb-test-status');
+          if (status) status.textContent = 'Changed. Test the connection again.';
+        } }, destinationFields(w.dest)),
         w.dest.provider ? el('div', { class: 'lb-row' },
           button('Test connection', async function () {
             w.test = null;
             w.test = await api('testDestination', { destination: w.dest }).catch(function (e) { return { ok: false, message: e.message }; });
             render();
           }, 'secondary'),
-          w.test ? el('span', { class: w.test.ok ? 'lb-good' : 'lb-bad', role: 'status', text: w.test.message }) : null) : null,
+          el('span', { class: 'lb-test-status ' + (w.test ? (w.test.ok ? 'lb-good' : 'lb-bad') : 'lb-help'), role: 'status', text: w.test ? w.test.message : '' })) : null,
         w.test && w.test.hasBackups ? el('div', { class: 'lb-banner lb-banner-warn',
-          text: 'This destination already holds Lifeboat backups. To keep using them you must enter the same encryption password as before. To rebuild a server from them, go back and choose Restore.' }) : null];
+          text: 'This destination already holds Lifeboat backups. To keep using them you must enter the same encryption password as before; a different one will be refused. To rebuild a server from them, go back and choose Restore.' }) : null];
     } else if (w.step === 1) {
       body = [el('h3', { text: 'What should be backed up?' }),
         el('p', { class: 'lb-help', text: 'Everything that holds your own data is ticked. Media libraries and other large shared folders are left out; you can add them per container.' }),
@@ -378,7 +425,7 @@
       body.problem = problem;
     }
     const next = button(w.step === 3 ? 'Finish setup' : 'Continue', async function () {
-      if (w.step === 0 && !canContinue) throw new Error('Test the connection first.');
+      if (w.step === 0 && !(w.test && w.test.ok)) throw new Error('Test the connection first.');
       if (w.step === 3) {
         const issue = U.passwordProblem(w.password, w.confirm, S.boot.minPasswordLength) || (w.stored ? '' : 'Confirm that you have saved the password.');
         if (issue) {
@@ -419,7 +466,7 @@
     const bytes = job.bytesTotal > 0 ? U.formatBytes(job.bytesDone) + ' of ' + U.formatBytes(job.bytesTotal) : '';
     return card(title, [
       el('p', { class: 'lb-job-step', text: job.step }),
-      running ? el('div', { class: 'lb-bar', role: 'progressbar', 'aria-valuemin': '0', 'aria-valuemax': '100', 'aria-valuenow': String(Math.round(job.percent)) },
+      running ? el('div', { class: 'lb-bar', role: 'progressbar', 'aria-label': job.type === 'restore' ? 'Restore progress' : 'Backup progress', 'aria-valuemin': '0', 'aria-valuemax': '100', 'aria-valuenow': String(Math.round(job.percent)) },
         el('div', { class: 'lb-bar-fill', style: 'width:' + Math.max(2, Math.min(100, job.percent)) + '%' })) : null,
       el('div', { class: 'lb-row' },
         el('span', { class: 'lb-help', text: [job.itemCount ? 'Item ' + job.itemIndex + ' of ' + job.itemCount : '', bytes, 'Running for ' + U.formatDuration((job.finished || now()) - job.started)].filter(Boolean).join(' · ') }),
@@ -455,9 +502,12 @@
       const line = el('p', { class: 'lb-stat', text: stats ? (stats.error ? 'Could not read size' : U.formatBytes(stats.bytes)) : 'Measuring…' });
       const cost = el('p', { class: 'lb-help', text: stats && !stats.error
         ? (stats.monthlyUsd === null ? '' : 'About $' + stats.monthlyUsd.toFixed(2) + ' a month at list price. Check your provider for the current rate.') : '' });
-      if (!stats) {
+      if (!stats && !S.statsPending[d.id]) {
+        S.statsPending[d.id] = true;
         api('stats', { destinationId: d.id }).then(function (data) { S.stats[d.id] = data; }, function (e) { S.stats[d.id] = { error: e.message }; })
-          .then(function () { if (S.tab === 'dashboard' && S.mode === 'main' && !(S.boot.job && S.boot.job.status === 'running')) render(); });
+          .then(function () {
+            delete S.statsPending[d.id];
+            if (S.tab === 'dashboard' && S.mode === 'main' && !(S.boot.job && S.boot.job.status === 'running')) render(); });
       }
       return el('div', { class: 'lb-dest' + (d.enabled ? '' : ' lb-dest-off') },
         el('strong', { text: d.name }), el('span', { class: 'lb-help', text: (providerDef(d.provider) || {}).name + (d.enabled ? '' : ' · paused') }), line, cost);
@@ -519,7 +569,16 @@
   }
 
   function restorePanel(r) {
-    if (r.error) return el('div', { class: 'lb-banner lb-banner-bad', role: 'alert', text: r.error });
+    if (r.error) {
+      return el('div', {}, el('div', { class: 'lb-banner lb-banner-bad', role: 'alert', text: r.error }),
+        r.disaster ? null : button('Try again', async function () {
+          r.error = '';
+          r.runs = null;
+          render();
+          await loadRuns(r);
+          render();
+        }, 'secondary'));
+    }
     if (r.runs === null) return el('p', { class: 'lb-loading', text: 'Looking for backups…' });
     if (r.runs.length === 0) return el('p', { text: 'There are no backups at this destination yet.' });
     const picker = field('Backup from', el('select', { class: 'lb-input', onchange: async function (e) {
@@ -592,8 +651,22 @@
     if (r.started) {
       const job = S.boot.job;
       const done = job && job.status !== 'running';
+      const worked = done && (job.status === 'success' || job.status === 'warning');
+      const leave = function () {
+        S.restore = null;
+        S.mode = 'welcome';
+        return load();
+      };
       return el('div', { class: 'lb-wrap lb-narrow' }, el('div', { id: 'lb-job-slot' }, jobCard()),
-        done ? card('', [el('p', { text: 'If any settings were restored, restart the array or reboot for them to take effect.' }), button('Continue', load, 'primary')]) : null);
+        worked ? card('What to do next', [
+          el('p', { text: 'If any settings were restored, restart the array or reboot for them to take effect.' }),
+          el('p', { text: 'Lifeboat has taken over the settings stored in the backup, so scheduled backups carry on as before.' }),
+          button('Continue', leave, 'primary')]) : null,
+        done && !worked ? card('The restore did not finish', [
+          el('p', { text: 'Nothing is lost: your backups are unchanged. Check the messages above, then try again.' }),
+          el('div', { class: 'lb-actions' },
+            button('Try again', function () { r.started = false; render(); }, 'primary'),
+            button('Leave', leave, 'secondary'))]) : null);
     }
     const connect = card('Connect to your backups', [
       el('p', { text: 'Enter the details from your recovery kit.' }),
@@ -620,7 +693,7 @@
     }
     const c = S.settings;
     const destList = el('div', { class: 'lb-items' }, c.destinations.map(function (d, index) {
-      return el('details', { class: 'lb-item', open: d.isNew },
+      return el('details', { class: 'lb-item', open: d.isNew || d.open, ontoggle: function (e) { d.open = e.target.open; } },
         el('summary', {}, el('strong', { text: d.name || 'New destination' }), ' ', el('span', { class: 'lb-help', text: (providerDef(d.provider) || { name: 'Choose a provider' }).name + (d.enabled ? '' : ' · paused') })),
         el('div', { class: 'lb-sub' },
           d.isNew ? providerPicker(d, render) : null,
@@ -645,6 +718,8 @@
       payload.destinations.forEach(function (d) {
         if (d.isNew) d.id = U.slug(d.name || (providerDef(d.provider) || {}).name || 'destination', payload.destinations.filter(function (x) { return x !== d; }).map(function (x) { return x.id; }));
         delete d.isNew;
+        delete d.open;
+        delete d.unknownProvider;
         delete d.secretsSet;
       });
       Object.keys(payload.items).forEach(function (id) { delete payload.items[id].gone; });

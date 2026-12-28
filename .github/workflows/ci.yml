@@ -12,9 +12,6 @@ concurrency:
   group: ci-${{ github.ref }}
   cancel-in-progress: true
 
-env:
-  RESTIC_VERSION: 0.20.0
-
 jobs:
   php:
     name: PHP checks and tests
@@ -26,12 +23,13 @@ jobs:
           php-version: '8.3'
           coverage: none
           tools: composer:v2
-      - name: Install restic
+      - name: Install the restic version the plugin ships, checked against the plugin's own checksum
         run: |
-          curl -sSL -o restic.bz2 "https://github.com/restic/restic/releases/download/v${RESTIC_VERSION}/restic_${RESTIC_VERSION}_linux_amd64.bz2"
-          curl -sSL -o SHA256SUMS "https://github.com/restic/restic/releases/download/v${RESTIC_VERSION}/SHA256SUMS"
-          grep "restic_${RESTIC_VERSION}_linux_amd64.bz2" SHA256SUMS | sed 's/restic_.*/restic.bz2/' | sha256sum -c -
-          bunzip2 restic.bz2 && chmod +x restic && sudo mv restic /usr/local/bin/restic && rm SHA256SUMS
+          version="$(sed -n 's/.*ENTITY resticVersion "\(.*\)".*/\1/p' plugin/lifeboat.plg.in)"
+          sha="$(sed -n 's/.*ENTITY resticSha "\(.*\)".*/\1/p' plugin/lifeboat.plg.in)"
+          curl -sSL -o restic.bz2 "https://github.com/restic/restic/releases/download/v${version}/restic_${version}_linux_amd64.bz2"
+          echo "${sha}  restic.bz2" | sha256sum -c -
+          bunzip2 restic.bz2 && chmod +x restic && sudo mv restic /usr/local/bin/restic
           restic version
       - run: composer install --no-interaction --no-progress
       - name: Syntax
@@ -41,7 +39,8 @@ jobs:
       - name: Static analysis
         run: composer stan
       - name: Tests
-        run: composer test
+        # A skipped test here means the backup engine is missing, which must not pass quietly.
+        run: composer test -- --fail-on-skipped
 
   frontend:
     name: Front-end checks
@@ -65,6 +64,14 @@ jobs:
         run: shellcheck plugin/build.sh dev/*.sh
       - name: Build
         run: bash plugin/build.sh dist
+      - name: Check the installer
+        run: |
+          sudo apt-get install -y --no-install-recommends libxml2-utils >/dev/null
+          xmllint --noout dist/lifeboat.plg
+          # The checksum in the installer must be the checksum of the package beside it.
+          grep -q "$(sha256sum dist/*.txz | cut -d' ' -f1)" dist/lifeboat.plg
+          # Unpacking over / must never change a system folder's permissions.
+          test -z "$(tar -tvJf dist/*.txz | awk '$1 ~ /^d/ && $1 != "drwxr-xr-x"')"
       - uses: actions/upload-artifact@v4
         with:
           name: lifeboat-package

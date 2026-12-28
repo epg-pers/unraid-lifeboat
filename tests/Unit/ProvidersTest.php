@@ -88,4 +88,30 @@ final class ProvidersTest extends TestCase
         self::assertSame(['secret_access_key'], $this->providers->secretFields('r2'));
         self::assertSame([], $this->providers->secretFields('local'));
     }
+
+    public function testRejectsValuesThatWouldChangeTheHostConnectedTo(): void
+    {
+        foreach ([['account_id' => 'evil.example/x'], ['bucket' => 'b/../other'], ['account_id' => 'a b']] as $bad) {
+            try {
+                $this->providers->validate('r2', $bad + ['account_id' => 'a', 'bucket' => 'b', 'access_key_id' => 'k', 'secret_access_key' => 's']);
+                self::fail('accepted ' . json_encode($bad));
+            } catch (InvalidArgumentException $e) {
+                self::assertStringContainsString('may only contain', $e->getMessage());
+            }
+        }
+        $this->expectException(InvalidArgumentException::class);
+        $this->providers->validate('s3', ['endpoint' => 'https://ok.example@evil.example', 'bucket' => 'b', 'access_key_id' => 'k', 'secret_access_key' => 's']);
+    }
+
+    public function testEveryQuotedPriceSaysWhereAndWhenItWasChecked(): void
+    {
+        foreach ($this->providers->all() as $def) {
+            if (!isset($def['pricing'])) {
+                continue;
+            }
+            self::assertMatchesRegularExpression('/^\d{4}-\d{2}-\d{2}$/', (string) ($def['pricing']['checked'] ?? ''), $def['id']);
+            self::assertStringStartsWith('https://', (string) ($def['pricing']['source'] ?? ''), $def['id']);
+            self::assertGreaterThan(0, $def['pricing']['storagePerGbMonthUsd']);
+        }
+    }
 }

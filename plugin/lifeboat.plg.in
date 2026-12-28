@@ -18,6 +18,16 @@
 - First release: cloud backup of containers, Unraid settings and virtual machine definitions, with restore from the web UI.
 </CHANGES>
 
+<!-- Never replace the plugin underneath a running backup or restore. -->
+<FILE Run="/bin/bash">
+<INLINE>
+if [ -e /var/lib/lifeboat/job.lock ] &amp;&amp; ! flock -n /var/lib/lifeboat/job.lock true; then
+  echo "A Lifeboat backup or restore is running. Wait for it to finish, then install again."
+  exit 1
+fi
+</INLINE>
+</FILE>
+
 <!-- The backup engine (restic), verified against its published checksum. -->
 <FILE Name="&flash;/restic_&resticVersion;_linux_amd64.bz2">
 <URL>https://github.com/restic/restic/releases/download/v&resticVersion;/restic_&resticVersion;_linux_amd64.bz2</URL>
@@ -33,8 +43,9 @@
 <FILE Run="/bin/bash">
 <INLINE>
 set -e
-bunzip2 -c &flash;/restic_&resticVersion;_linux_amd64.bz2 > /usr/local/sbin/lifeboat-restic
-chmod 755 /usr/local/sbin/lifeboat-restic
+bunzip2 -c &flash;/restic_&resticVersion;_linux_amd64.bz2 > /usr/local/sbin/lifeboat-restic.new
+chmod 755 /usr/local/sbin/lifeboat-restic.new
+mv -f /usr/local/sbin/lifeboat-restic.new /usr/local/sbin/lifeboat-restic
 mkdir -p /var/lib/lifeboat /var/log/lifeboat
 chmod 700 /var/lib/lifeboat
 # Remove packages and engine downloads left by older versions.
@@ -49,6 +60,10 @@ echo ""
 
 <FILE Run="/bin/bash" Method="remove">
 <INLINE>
+if [ -e /var/lib/lifeboat/job.lock ] &amp;&amp; ! flock -n /var/lib/lifeboat/job.lock true; then
+  echo "A Lifeboat backup or restore is running. Wait for it to finish, then remove the plugin."
+  exit 1
+fi
 removepkg &name;-&version;-noarch-1 2>/dev/null
 rm -rf /usr/local/emhttp/plugins/&name; /usr/local/sbin/lifeboat-restic /var/lib/lifeboat /var/log/lifeboat /tmp/lifeboat
 rm -f &flash;/*.txz &flash;/restic_*.bz2 &flash;/lifeboat.cron
@@ -56,6 +71,8 @@ rm -f &flash;/*.txz &flash;/restic_*.bz2 &flash;/lifeboat.cron
 echo ""
 echo "Lifeboat was removed. Its settings were kept in &flash; so that"
 echo "reinstalling picks up where it left off. Your backups are untouched."
+echo "That folder holds your storage keys and encryption password. Delete it"
+echo "as well if you are not coming back."
 echo ""
 </INLINE>
 </FILE>

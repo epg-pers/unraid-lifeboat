@@ -74,7 +74,7 @@ final class MaintenanceTest extends TestCase
         $this->env->notifier->sent = [];
         self::assertFalse($this->env->app->maintenance->watchdog($this->config, time()));
         self::assertTrue($this->env->app->maintenance->watchdog($this->config, time() + 4 * 86400));
-        self::assertSame('Backups have stopped', $this->env->notifier->sent[0]['subject']);
+        self::assertSame(['Backups have stopped'], array_column($this->env->notifier->sent, 'subject'));
         $off = $this->config;
         $off['notify']['staleDays'] = 0;
         self::assertFalse($this->env->app->maintenance->watchdog($off, time() + 400 * 86400));

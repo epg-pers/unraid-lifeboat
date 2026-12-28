@@ -30,17 +30,28 @@ final class Worker
             $this->app->maintenance->watchdog($this->app->config->load(), time());
             return self::EXIT_OK;
         }
-        if (!in_array($command, ['backup', 'restore'], true)) {
-            fwrite(STDERR, "Usage: lifeboat-worker backup|restore|watchdog [--trigger manual|schedule] [--request FILE]\n");
+        if (!in_array($command, ['backup', 'restore', 'recover'], true)) {
+            fwrite(STDERR, "Usage: lifeboat-worker backup|restore|recover|watchdog [--trigger manual|schedule] [--request FILE]\n");
             return self::EXIT_FAILED;
         }
 
         Files::ensureDir($this->app->paths->stateDir);
         $lock = fopen($this->app->paths->lockFile(), 'c');
         if ($lock === false || !flock($lock, LOCK_EX | LOCK_NB)) {
+            if ($command === 'restore' && isset($options['request'])) {
+                @unlink($options['request']); // it holds the storage keys and the password
+            }
             return self::EXIT_BUSY;
         }
+        // Holding the lock means no job is running, so anything in the journal was left by one that died.
+        $this->recover();
+        if ($command === 'recover') {
+            flock($lock, LOCK_UN);
+            fclose($lock);
+            return self::EXIT_OK;
+        }
         @unlink($this->app->paths->cancelFile());
+        $this->cancelOnSignal();
         $id = JobState::newId($command);
         $state = new JobState($this->app->paths, $command, $id);
         try {
@@ -60,8 +71,37 @@ final class Worker
             return self::EXIT_FAILED;
         } finally {
             @unlink($this->app->paths->cancelFile());
+            // The stored size of each destination has changed.
+            array_map('unlink', glob($this->app->paths->stateDir . '/stats-*.json') ?: []);
             flock($lock, LOCK_UN);
             fclose($lock);
+        }
+    }
+
+    private function recover(): void
+    {
+        $journal = new Journal($this->app->paths);
+        if ($journal->isEmpty()) {
+            return;
+        }
+        $report = $journal->recover($this->app->containers);
+        if ($report !== []) {
+            $this->app->notifier->notify('warning', 'Lifeboat cleaned up after an interrupted job', implode(' ', $report));
+        }
+    }
+
+    /**
+     * Treats a polite kill (shutdown, array stop) as Cancel, so containers are started again on the way out.
+     */
+    private function cancelOnSignal(): void
+    {
+        if (!function_exists('pcntl_async_signals') || !function_exists('pcntl_signal')) {
+            return;
+        }
+        pcntl_async_signals(true);
+        $cancel = fn () => @touch($this->app->paths->cancelFile());
+        foreach ([SIGTERM, SIGINT, SIGHUP] as $signal) {
+            pcntl_signal($signal, $cancel);
         }
     }
 
@@ -106,6 +146,7 @@ final class Worker
         }
         $state->step('Reading the backup index');
         $restic = $this->app->destinations->restic((array) $request['destination'], (string) $request['password']);
+        $restic->unlock();
         $manifest = Manifest::parse($restic->dump((string) $request['manifestSnapshot'], '/' . Manifest::FILENAME));
         $job = new RestoreJob($this->app->paths, $this->app->containers, $this->app->vms, $state, fn (): bool => $this->app->cancelled());
         $run = $job->run($restic, $manifest, $request, $id);

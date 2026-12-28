@@ -37,6 +37,7 @@ final class RestoreJob
 
     /** @var (callable():bool) */
     private $cancelled;
+    private readonly Journal $journal;
 
     /**
      * @param callable():bool $cancelled
@@ -49,6 +50,7 @@ final class RestoreJob
         callable $cancelled,
     ) {
         $this->cancelled = $cancelled;
+        $this->journal = new Journal($paths);
     }
 
     /**
@@ -106,7 +108,15 @@ final class RestoreJob
             }
             if ($adopt && !isset($wanted['flash']) && !($this->cancelled)()) {
                 $this->state->step('Restoring Lifeboat settings', ++$index, $total);
-                $this->restoreFlash($restic, $byId['flash'], $stage, [], true);
+                $record = ['id' => 'lifeboat', 'name' => 'Lifeboat settings', 'status' => 'success', 'message' => ''];
+                try {
+                    $this->restoreFlash($restic, $byId['flash'], $stage, [], true);
+                } catch (Throwable $e) {
+                    $record['status'] = 'failed';
+                    $record['message'] = $e->getMessage();
+                    $this->state->log("Lifeboat settings: {$e->getMessage()}");
+                }
+                $run['items'][] = $record;
             }
         } finally {
             Files::removeTree($stage);
@@ -117,7 +127,7 @@ final class RestoreJob
         if (($this->cancelled)()) {
             $run['status'] = 'cancelled';
             $run['message'] = 'Cancelled part way through.';
-        } elseif ($run['items'] === [] && !$adopt) {
+        } elseif ($run['items'] === []) {
             $run['status'] = 'failed';
             $run['message'] = 'Nothing was selected to restore.';
         } elseif ($failed > 0) {
@@ -182,7 +192,7 @@ final class RestoreJob
     private function restoreContainer(Restic $restic, array $item, array $manifest, bool $keepPrevious, string $stamp): string
     {
         $name = (string) $item['name'];
-        $paths = array_values((array) $item['paths']);
+        $paths = self::topLevel(array_values((array) $item['paths']));
         $live = [];
         foreach ($this->containers->containers() as $c) {
             $live[$c['name']] = $c;
@@ -191,36 +201,46 @@ final class RestoreJob
         $wasRunning = $exists && $live[$name]['running'];
         if ($wasRunning) {
             $this->state->log("Stopping $name");
+            $this->journal->stopped($name);
             $this->containers->stop($name, 60);
         }
 
         // Move current data aside so the restore is exact and can be rolled back.
+        // Each step is written to the journal first, so a killed job can be undone later.
         $moved = [];
+        $created = [];
         try {
             foreach ($paths as $path) {
-                if (file_exists($path)) {
-                    $aside = $path . '.lifeboat-previous-' . $stamp;
-                    if (!rename($path, $aside)) {
-                        throw new RuntimeException("Could not move the current $path out of the way.");
-                    }
-                    $moved[$path] = $aside;
+                if (!file_exists($path) && !is_link($path)) {
+                    $created[] = $path;
+                    $this->journal->restoring($name, $wasRunning, $moved, $created);
+                    continue;
+                }
+                $aside = self::asideName($path, $stamp);
+                $moved[$path] = $aside;
+                $this->journal->restoring($name, $wasRunning, $moved, $created);
+                if (!@rename($path, $aside)) {
+                    unset($moved[$path]);
+                    throw new RuntimeException("Could not move the current $path out of the way.");
                 }
             }
             $restic->restore((string) $item['snapshot'], '/', [], false, fn (array $p) => $this->state->progress($p));
         } catch (Throwable $e) {
-            foreach ($moved as $path => $aside) {
-                Files::removeTree($path);
-                @rename($aside, $path);
-            }
+            $failures = Journal::rollback($moved, $created);
+            $this->journal->restored($name);
             if ($wasRunning) {
                 $this->safeStart($name);
             }
-            throw new RuntimeException($e->getMessage() . ' The previous data was put back.');
+            throw new RuntimeException($e->getMessage() . ' ' . ($failures === [] ? 'The previous data was put back.' : implode(' ', $failures)));
         }
+        $this->journal->restored($name);
 
         $notes = [];
-        if ($keepPrevious && $moved !== []) {
-            $notes[] = 'The previous data was kept next to it, ending in .lifeboat-previous-' . $stamp . '.';
+        $excluded = (array) ($item['excludes'] ?? []) !== [];
+        if ($moved !== [] && ($keepPrevious || $excluded)) {
+            // Anything excluded from the backup exists only in the previous copy, so that copy is never deleted.
+            $notes[] = ($excluded && !$keepPrevious ? 'This backup leaves some files out, so the previous data was kept' : 'The previous data was kept')
+                . ' next to it, ending in .lifeboat-previous-' . $stamp . '.';
         } else {
             foreach ($moved as $aside) {
                 Files::removeTree($aside);
@@ -252,8 +272,40 @@ final class RestoreJob
         } elseif ($wasRunning) {
             $this->state->log("Starting $name");
             $this->containers->start($name);
+            $this->journal->started($name);
         }
         return implode(' ', $notes);
+    }
+
+    /**
+     * Drops folders that sit inside another folder in the list: moving the outer one covers them.
+     *
+     * @param list<string> $paths
+     * @return list<string>
+     */
+    private static function topLevel(array $paths): array
+    {
+        $paths = array_values(array_unique(array_map(static fn (string $p): string => rtrim($p, '/'), $paths)));
+        sort($paths);
+        $out = [];
+        foreach ($paths as $path) {
+            foreach ($out as $kept) {
+                if (str_starts_with($path, $kept . '/')) {
+                    continue 2;
+                }
+            }
+            $out[] = $path;
+        }
+        return $out;
+    }
+
+    private static function asideName(string $path, string $stamp): string
+    {
+        $aside = $path . '.lifeboat-previous-' . $stamp;
+        for ($n = 2; file_exists($aside) || is_link($aside); $n++) {
+            $aside = $path . '.lifeboat-previous-' . $stamp . '-' . $n;
+        }
+        return $aside;
     }
 
     /**
@@ -373,6 +425,7 @@ final class RestoreJob
     {
         try {
             $this->containers->start($name);
+            $this->journal->started($name);
         } catch (Throwable $e) {
             $this->state->log("$name could not be started: {$e->getMessage()}");
         }

@@ -4,7 +4,7 @@
 set -euo pipefail
 HOST="${1:-unraid}"; shift || true
 ROOT="$(cd "$(dirname "$0")/.." && pwd)"
-tar -C "$ROOT" --exclude=.git --exclude=.env --exclude=vendor -cf - . | ssh -o BatchMode=yes "$HOST" '
+tar -C "$ROOT" --exclude=.git --exclude=.env --exclude=vendor --exclude=node_modules -cf - . | ssh -o BatchMode=yes "$HOST" '
   set -e
   rm -rf /tmp/lifeboat-dev && mkdir -p /tmp/lifeboat-dev /tmp/lifeboat-dev-tools && tar -C /tmp/lifeboat-dev -xf -
   [ -f /tmp/lifeboat-dev-tools/phpunit.phar ] || curl -sL -o /tmp/lifeboat-dev-tools/phpunit.phar https://phar.phpunit.de/phpunit-11.phar

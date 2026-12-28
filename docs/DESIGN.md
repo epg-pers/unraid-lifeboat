@@ -22,7 +22,7 @@ cron ──▶ bin/lifeboat-worker ──▶ BackupJob / RestoreJob / Maintenanc
 | What | Where | Why |
 |---|---|---|
 | Settings, history, schedule | `/boot/config/plugins/lifeboat/` | Survives reboots; is itself backed up |
-| Job progress, lock, restore requests | `/var/lib/lifeboat/` (RAM) | Short-lived; restore requests hold secrets and are deleted when read |
+| Job progress, lock, journal, restore requests | `/var/lib/lifeboat/` (RAM) | Short-lived; a restore request holds secrets and is deleted as soon as the worker has read it, or at once if the worker cannot start |
 | Logs | `/var/log/lifeboat/` (RAM) | Last 20 runs |
 | Engine cache and scratch space | `/tmp/lifeboat/` (RAM) | Rebuilt on demand |
 
@@ -45,8 +45,13 @@ and plans from it, so a container can be rebuilt on a server that has never seen
 
 - One item failing never stops the others.
 - A container stopped for its backup is started again in a `finally` block; if that fails an alert
-  is raised.
+  is raised. Cancelling stops the backup engine only: Docker commands are never cancelled.
+- Every stop and every move is written to a journal first. If the worker is killed, the next run
+  (or a check every five minutes) starts the containers and puts the data back.
 - A restore moves the current data aside before writing, so a failed restore puts it back.
+- A restore only replaces folders the backup actually contains, and never deletes the previous
+  copy when the backup left files out.
+- Retention works on whole runs: a backup that is still listed always has every one of its items.
 - Restoring settings never overwrites Lifeboat's own configuration unless it is a disaster restore.
 - The encryption password cannot be changed once set: existing backups could not be read.
 - Secrets are never sent to the browser. The UI sends blanks, and the server keeps the stored value.
@@ -81,6 +86,9 @@ only with a figure read from the provider's own pricing page, with the date and 
 
 ## Known limits
 
-- Restic keeps the very first snapshot of each item until the retention policy's history is full.
+- Restic keeps the very first run until the retention policy's history is full.
+- The monthly test restore only restores an item smaller than 512 MB, because the scratch space is
+  in memory. If every item is larger, a 2% sample of the stored data is read back and verified instead.
+- Two servers must not share one folder or bucket prefix: their runs would be pruned together.
 - A folder shared by two containers is backed up under both; deduplication makes the second copy free.
 - "Keep running" backups of databases can capture a file mid-write. "Stop while copying" is the default.

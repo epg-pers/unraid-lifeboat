@@ -104,6 +104,15 @@ final class JobState
         if ($state === null) {
             return null;
         }
+        if (isset($state['starting'])) {
+            // Written by the web request; the worker replaces it within a second or two.
+            if (time() - (int) $state['starting'] > 30) {
+                $state['status'] = 'failed';
+                $state['step'] = 'The job did not start. Check the Unraid system log.';
+                $state['finished'] = time();
+            }
+            return $state;
+        }
         if (($state['status'] ?? '') === 'running' && !self::alive((int) ($state['pid'] ?? 0))) {
             $state['status'] = 'failed';
             $state['step'] = 'The job stopped unexpectedly.';
