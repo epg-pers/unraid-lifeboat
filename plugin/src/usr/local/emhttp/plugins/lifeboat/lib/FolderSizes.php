@@ -97,7 +97,15 @@ final class FolderSizes
                 fclose($lock);
             }
             // A folder queued in the instant between the last look and letting go would otherwise be left.
-        } while ($this->nextWaiting($tried) !== null);
+        } while ($this->leftWaiting($tried));
+    }
+
+    /**
+     * @param array<string,true> $tried
+     */
+    private function leftWaiting(array $tried): bool
+    {
+        return array_diff_key(array_filter($this->all(), static fn (array $e): bool => $e['state'] === 'waiting'), $tried) !== [];
     }
 
     /**

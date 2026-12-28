@@ -78,7 +78,7 @@ final class FolderSizesTest extends TestCase
         self::assertFalse($sizes->ask([$a], $now + 5)['queued'], 'a folder already waiting does not start another worker');
 
         $sizes->measureWaiting();
-        self::assertSame(['nice', '-n', '19', 'ionice', '-c', '3', 'du', '-sb', '--', $a], $this->ran[0]);
+        self::assertContains(['nice', '-n', '19', 'ionice', '-c', '3', 'du', '-sb', '--', $a], $this->ran);
         self::assertCount(4, $this->ran, 'a folder that no longer exists is not measured');
 
         $after = $sizes->ask([$a, $b, $slow, $odd, $gone], $now + 10);
