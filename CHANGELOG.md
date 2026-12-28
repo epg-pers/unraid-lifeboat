@@ -4,6 +4,14 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/). Ver
 
 ## [Unreleased]
 
+## [2026.12.28c]
+
+### Fixed
+
+- After an install or reinstall, Unraid had not loaded the plugin's schedule, so scheduled backups
+  did not run until the settings were next saved or the server rebooted. It is now loaded shortly
+  after the install finishes.
+
 ## [2026.12.28b]
 
 ### Fixed
