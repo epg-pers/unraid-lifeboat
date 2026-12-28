@@ -5,7 +5,6 @@ declare(strict_types=1);
 namespace Lifeboat\Tests\Unit;
 
 use Lifeboat\Api;
-use Lifeboat\Files;
 use Lifeboat\System\ProcResult;
 use Lifeboat\System\Runner;
 use Lifeboat\Tests\Support\TestEnv;

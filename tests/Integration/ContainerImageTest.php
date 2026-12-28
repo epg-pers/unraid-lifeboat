@@ -5,11 +5,11 @@ declare(strict_types=1);
 namespace Lifeboat\Tests\Integration;
 
 use Lifeboat\BackupJob;
-use Lifeboat\System\DockerHost;
 use Lifeboat\JobState;
 use Lifeboat\Manifest;
 use Lifeboat\Restic;
 use Lifeboat\RestoreJob;
+use Lifeboat\System\DockerHost;
 use Lifeboat\Tests\Support\TestEnv;
 use PHPUnit\Framework\TestCase;
 
