@@ -437,18 +437,19 @@
         : (info.detail || '') + (info.keepRunning ? ' · This server looks up names through it, so it is always copied while running.' : '');
       const allPaths = isContainer ? (info.dataPaths || []).concat(info.otherPaths || [], item.paths).filter(function (p, i, a) { return a.indexOf(p) === i; }) : [];
       const image = { on: item.image === 'always' || (item.image !== 'never' && !!info.localImage) };
-      const summary = function () { return U.plural(item.paths.length, 'folder') + ' selected' + (image.on ? ', and its image' : ''); };
+      const summary = function () { return U.plural(item.paths.length, 'folder') + ' selected' + (image.on && !item.gone ? ', and its image' : ''); };
       const size = info.imageSize ? ' (' + U.formatBytes(info.imageSize) + ')' : '';
       const details = isContainer ? el('details', { class: 'lb-folders' },
         el('summary', { text: summary() }),
         item.gone ? null : check(image, 'on', 'Save its image too' + size, info.localImage
           ? 'This image exists only on this server, so it cannot be downloaded again. Leave this ticked.'
           : 'Not needed: a restore downloads the image again. Tick it to keep your own copy in case it is ever withdrawn.', function () {
-          item.image = image.on ? 'always' : 'never';
+          // Back at what Lifeboat would choose itself, the choice is left to it again.
+          item.image = image.on === !!info.localImage ? 'auto' : (image.on ? 'always' : 'never');
           details.querySelector('summary').textContent = summary();
           onChange();
         }),
-        allPaths.length === 0 ? el('p', { class: 'lb-help', text: 'This container stores nothing outside itself, so there is nothing to back up.' }) : null,
+        allPaths.length === 0 ? el('p', { class: 'lb-help', text: 'This container stores nothing outside itself. Only its image can be saved.' }) : null,
         allPaths.map(function (path) {
           const state = { on: item.paths.indexOf(path) !== -1 };
           return check(state, 'on', path, (info.otherPaths || []).indexOf(path) !== -1 ? 'Shared or media folder. Usually large; leave off unless you need it.' : '', function () {
@@ -798,7 +799,10 @@
   function restoreNote(item) {
     if (item.type === 'container') {
       if (item.presentHere) return 'Its data is replaced with the backed-up copy.';
-      return item.hasTemplate ? 'Not on this server: it will be recreated from its template.' : 'Not on this server and no template was saved: only its data is restored.';
+      const image = item.hasImage ? ' Its saved image is used if this server no longer has it.' : '';
+      if (item.hasTemplate) return 'Not on this server: it will be recreated from its template.' + image;
+      if (item.hasSettings) return 'Not on this server: it will be created again from its saved settings.' + image;
+      return 'Not on this server and no template was saved: only its data is restored.';
     }
     if (item.type === 'vm') {
       if (item.presentHere) return 'The machine is shut down, its disks are replaced with the backed-up copy, and it is started again.';

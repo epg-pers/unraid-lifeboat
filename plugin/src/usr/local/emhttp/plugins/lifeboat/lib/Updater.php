@@ -15,6 +15,8 @@ use RuntimeException;
 final class Updater
 {
     public const PLUGIN = 'lifeboat.plg';
+    /** Unraid's plugin manager, by its full path: the web server's search path may not include it. */
+    public const BIN = '/usr/local/sbin/plugin';
     private const CHECK_EVERY = 6 * 3600;
 
     public function __construct(private readonly Paths $paths, private readonly Runner $runner, private readonly string $downloadDir = '/tmp/plugins')
@@ -45,10 +47,13 @@ final class Updater
         if (!$force && $now - $known['checked'] < self::CHECK_EVERY) {
             return $known;
         }
-        $latest = '';
-        if ($this->runner->run(['plugin', 'check', self::PLUGIN], [], null, null, 60)->ok()) {
-            $version = $this->runner->run(['plugin', 'version', $this->downloadDir . '/' . self::PLUGIN], [], null, null, 30);
-            $latest = $version->ok() && preg_match('/^[0-9A-Za-z.]{1,32}\z/', trim($version->stdout)) === 1 ? trim($version->stdout) : '';
+        // What is already known stays known when the server is offline for a moment.
+        $latest = $known['latest'];
+        if ($this->runner->run([self::BIN, 'check', self::PLUGIN], [], null, null, 60)->ok()) {
+            $version = $this->runner->run([self::BIN, 'version', $this->downloadDir . '/' . self::PLUGIN], [], null, null, 30);
+            if ($version->ok() && preg_match('/^[0-9A-Za-z.]{1,32}\z/', trim($version->stdout)) === 1) {
+                $latest = trim($version->stdout);
+            }
         }
         // A failed check is remembered too, so a server that is offline is not asked on every visit.
         Files::ensureDir($this->paths->stateDir);
@@ -66,7 +71,7 @@ final class Updater
         if (!$this->known()['available']) {
             throw new RuntimeException('Lifeboat is already up to date.');
         }
-        return ['plugin', 'update', self::PLUGIN];
+        return [self::BIN, 'update', self::PLUGIN];
     }
 
     /**

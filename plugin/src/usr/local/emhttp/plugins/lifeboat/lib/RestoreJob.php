@@ -203,6 +203,11 @@ final class RestoreJob
             $live[$c['name']] = $c;
         }
         $exists = isset($live[$name]);
+        // A container that keeps nothing outside itself has only its image in the backup.
+        $dataless = (array) $item['paths'] === [];
+        if ($dataless && $exists) {
+            return 'This container keeps no data outside itself, and it is on this server, so there was nothing to put back.';
+        }
         $wasRunning = $exists && $live[$name]['running'];
         if ($wasRunning && $restic->host() !== '' && Inventory::isNameserver($live[$name]['ip'], $this->paths->resolvConf)) {
             throw new RuntimeException("$name provides this server's DNS, and its backup cannot be downloaded while it is stopped. "
@@ -215,12 +220,15 @@ final class RestoreJob
         }
 
         try {
-            $notes = $this->replacePaths($restic, $item, $name, $wasRunning, $keepPrevious, $stamp);
+            $notes = $dataless ? [] : $this->replacePaths($restic, $item, $name, $wasRunning, $keepPrevious, $stamp);
         } catch (Throwable $e) {
             if ($wasRunning) {
                 $this->safeStart($name);
             }
             throw $e;
+        }
+        if (!$exists && ($this->cancelled)()) {
+            throw new RuntimeException('Cancelled before the container was created again.' . ($dataless ? '' : ' Its data is back.'));
         }
 
         if (!$exists) {
@@ -236,9 +244,16 @@ final class RestoreJob
                 $this->state->log("Loading the saved image of $name");
                 try {
                     $restic->pipe((string) $item['imageSnapshot'], '/' . BackupJob::IMAGE_FILE, $this->containers->loadImageCommand());
-                    $notes[] = 'Its image was loaded from the backup.';
+                    // It was saved by its id, so it may come back without its name.
+                    $this->containers->tagImage((string) ($item['container']['imageId'] ?? ''), $image);
+                    $notes[] = $this->containers->hasImage($image)
+                        ? 'Its image was loaded from the backup.'
+                        : "Its image was loaded from the backup, but could not be given the name $image, so Docker will try to download it.";
                 } catch (Throwable $e) {
                     $notes[] = 'Its saved image could not be loaded: ' . $e->getMessage();
+                }
+                if (($this->cancelled)()) {
+                    throw new RuntimeException('Cancelled before the container was created again.' . ($dataless ? '' : ' Its data is back.'));
                 }
             }
             $shouldRun = !empty($item['container']['running']);
@@ -248,17 +263,21 @@ final class RestoreJob
                 try {
                     $this->containers->create($name, $spec);
                 } catch (Throwable $e) {
-                    $notes[] = 'The data is back, but the container could not be created from its saved settings: ' . $e->getMessage();
-                    return implode(' ', $notes);
+                    throw new RuntimeException(trim(implode(' ', $notes) . ' ' . ($dataless ? 'The' : 'The data is back, but the')
+                        . ' container could not be created from its saved settings: ' . $e->getMessage()));
                 }
                 if ($shouldRun) {
                     $this->safeStart($name);
                 }
                 $notes[] = 'The container has no Unraid template, so it was created again from its saved settings.';
+                $lost = array_values(array_filter(array_map('strval', (array) ($spec['unsupported'] ?? []))));
+                if ($lost !== []) {
+                    $notes[] = 'These could not be saved and must be set again by hand: ' . implode('; ', $lost) . '.';
+                }
                 return implode(' ', $notes);
             }
             if (!is_file($template)) {
-                $notes[] = 'The data is back, but there is no template to recreate the container from. Add it again from the Docker tab.';
+                $notes[] = ($dataless ? 'There' : 'The data is back, but there') . ' is no template to recreate the container from. Add it again from the Docker tab.';
                 return implode(' ', $notes);
             }
             if ($shouldRun && in_array($name, $manifest['autostart'], true)) {

@@ -10,7 +10,7 @@ interface ContainerHost
      * localImage is true when the image was built or loaded on this server and can be downloaded from nowhere.
      * spec holds what is needed to create the container again without an Unraid template.
      *
-     * @return list<array{name:string,image:string,running:bool,mounts:list<array{source:string,destination:string}>,network:string,ip:string,localImage?:bool,imageSize?:int,spec?:array<string,mixed>}>
+     * @return list<array{name:string,image:string,running:bool,mounts:list<array{source:string,destination:string}>,network:string,ip:string,localImage?:bool|null,imageId?:string,imageSize?:int,spec?:array<string,mixed>}>
      */
     public function containers(): array;
 
@@ -29,6 +29,9 @@ interface ContainerHost
      * @return list<string>
      */
     public function loadImageCommand(): array;
+
+    /** Gives a loaded image its name back, when it does not have it. */
+    public function tagImage(string $id, string $name): void;
 
     /**
      * Creates a container from the settings saved by containers(), for one that has no template.

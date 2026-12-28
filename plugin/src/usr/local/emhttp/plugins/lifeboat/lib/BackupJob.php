@@ -162,7 +162,7 @@ final class BackupJob
         }
         $this->state->step('Removing old backups');
         foreach ($clients as $id => $client) {
-            if ($run['destinations'][$id]['manifest'] === '' || count(array_filter($run['items'], static fn (array $i): bool => !isset($i['snapshots'][$id]))) > 0) {
+            if ($run['destinations'][$id]['manifest'] === '' || count(array_filter($run['items'], static fn (array $i): bool => !isset($i['snapshots'][$id]) || !empty($i['imageFailed'][$id]))) > 0) {
                 // Nothing is removed from a destination that is misbehaving.
                 continue;
             }
@@ -217,8 +217,11 @@ final class BackupJob
                 $template = $this->paths->templatesDir . '/my-' . $name . '.xml';
                 $todo[] = ['id' => $itemId, 'name' => $name, 'paths' => $item['paths'], 'excludes' => $item['excludes'],
                     'container' => $c === null ? null : $name, 'missing' => $c === null, 'mode' => $item['mode'], 'dockerDown' => $live === null,
+                    // The image the container really runs, which need not be what its name points at now.
+                    // Unless Docker says the image can be downloaded again, it is taken to exist only here.
                     'saveImage' => $c !== null && ($c['image'] ?? '') !== ''
-                        && (($item['image'] ?? 'auto') === 'always' || (($item['image'] ?? 'auto') === 'auto' && !empty($c['localImage']))) ? $c['image'] : '',
+                        && (($item['image'] ?? 'auto') === 'always' || (($item['image'] ?? 'auto') === 'auto' && ($c['localImage'] ?? null) !== false))
+                        ? (($c['imageId'] ?? '') ?: $c['image']) : '',
                     'manifest' => [
                         'id' => $itemId, 'type' => 'container', 'name' => $name, 'paths' => $item['paths'],
                         'container' => [
@@ -227,7 +230,8 @@ final class BackupJob
                             'network' => $c['network'] ?? '',
                             'ip' => $c['ip'] ?? '',
                             'templateXml' => is_file($template) ? (string) file_get_contents($template) : '',
-                            'localImage' => !empty($c['localImage']),
+                            'localImage' => ($c['localImage'] ?? null) !== false,
+                            'imageId' => $c['imageId'] ?? '',
                             // Only a container without a template needs its settings saved to be created again.
                             'spec' => is_file($template) ? null : ($c['spec'] ?? null),
                         ],
@@ -316,6 +320,14 @@ final class BackupJob
         }
         $paths = array_values(array_filter($item['paths'], static fn (string $p): bool => file_exists($p)));
         $record['paths'] = $paths;
+        if ($item['paths'] === [] && ($item['saveImage'] ?? '') !== '') {
+            // A container that keeps nothing outside itself: its image is all there is to save.
+            $notes = $this->saveImage($item, $clients, $runId, $record);
+            $record['snapshots'] = $record['imageSnapshots'];
+            $record['status'] = $record['snapshots'] === [] ? 'failed' : ($notes !== [] ? 'warning' : 'success');
+            $record['message'] = implode(' ', array_unique($notes));
+            return $record;
+        }
         if ($paths === []) {
             $record['status'] = 'failed';
             $record['message'] = $item['paths'] === [] ? 'No folders are selected for this item.' : 'None of its folders exist any more.';
@@ -391,24 +403,9 @@ final class BackupJob
             }
         }
 
-        if (($item['saveImage'] ?? '') !== '' && $record['snapshots'] !== [] && !($this->cancelled)()) {
+        if (($item['saveImage'] ?? '') !== '' && $record['snapshots'] !== []) {
             // After the container is running again: saving its image does not need it stopped.
-            $images = [];
-            foreach ($clients as $destId => $client) {
-                if (!isset($record['snapshots'][$destId]) || ($this->cancelled)()) {
-                    continue;
-                }
-                try {
-                    $this->state->log("Saving the image of {$item['name']}");
-                    $saved = $client->backupOutput($runId, 'image:' . $item['name'], self::IMAGE_FILE, $this->containers->saveImageCommand($item['saveImage']), fn (array $p) => $this->state->progress($p));
-                    $images[$destId] = $saved['snapshot'];
-                    $record['bytesAdded'] += $saved['bytesAdded'];
-                } catch (Throwable $e) {
-                    $notes[] = 'Its image could not be saved: ' . $e->getMessage();
-                    $this->state->log("{$item['name']}: its image could not be saved: {$e->getMessage()}");
-                }
-            }
-            $record['imageSnapshots'] = $images;
+            $notes = array_merge($notes, $this->saveImage($item, array_intersect_key($clients, $record['snapshots']), $runId, $record));
         }
 
         if ($record['snapshots'] === []) {
@@ -418,6 +415,37 @@ final class BackupJob
         }
         $record['message'] = implode(' ', array_unique(array_merge($notes, $info)));
         return $record;
+    }
+
+    /**
+     * Streams a container's image into each destination. Adds what was saved to the record.
+     *
+     * @param array<string,mixed>  $item
+     * @param array<string,Restic> $clients
+     * @param array<string,mixed>  $record
+     * @return list<string> what went wrong, for the user
+     */
+    private function saveImage(array $item, array $clients, string $runId, array &$record): array
+    {
+        $notes = [];
+        $record['imageSnapshots'] = [];
+        foreach ($clients as $destId => $client) {
+            if (($this->cancelled)()) {
+                break;
+            }
+            try {
+                $this->state->log("Saving the image of {$item['name']}");
+                $saved = $client->backupOutput($runId, 'image:' . $item['name'], self::IMAGE_FILE, $this->containers->saveImageCommand((string) $item['saveImage']), fn (array $p) => $this->state->progress($p));
+                $record['imageSnapshots'][$destId] = $saved['snapshot'];
+                $record['bytesAdded'] += $saved['bytesAdded'];
+            } catch (Throwable $e) {
+                // Older runs may hold the only copy of this image, so they are not removed from here today.
+                $record['imageFailed'][$destId] = true;
+                $notes[] = 'Its image could not be saved: ' . $e->getMessage();
+                $this->state->log("{$item['name']}: its image could not be saved: {$e->getMessage()}");
+            }
+        }
+        return $notes;
     }
 
     /**

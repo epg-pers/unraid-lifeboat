@@ -111,7 +111,8 @@ final class Maintenance
                 $latest = [];
                 foreach ($restic->snapshots([Restic::TAG]) as $snap) {
                     foreach ($snap['tags'] as $tag) {
-                        if (str_starts_with($tag, 'item=') && $tag !== Restic::itemTag(Manifest::ITEM_ID)) {
+                        // A saved image is one large file: reading it back proves little and takes a data item's turn.
+                        if (str_starts_with($tag, 'item=') && $tag !== Restic::itemTag(Manifest::ITEM_ID) && !str_starts_with($tag, 'item=image:')) {
                             $latest[substr($tag, 5)] = $snap;
                         }
                     }

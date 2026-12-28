@@ -11,7 +11,9 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/). Ver
 - Container images. An image that exists only on the server is saved with its container by
   default; any other image can be ticked under the container's folders. Restore loads a saved
   image when the server no longer has it.
-- A container made without an Unraid template is created again from its saved settings.
+- A container made without an Unraid template is created again from its saved settings. Settings
+  that cannot be put back are named in the restore's result.
+- A container that keeps no data outside itself can be backed up for its image alone.
 - A banner in the web UI when a newer version is published, with one button to install it.
 
 ## [2026.12.28c]

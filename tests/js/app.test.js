@@ -563,5 +563,11 @@ test('an image that exists only here is saved by default, and a public one can b
   await app.click('Save changes');
   assert.equal(saved.items['container:plex'].image, 'always');
   assert.equal(saved.items['container:cam'].image, 'auto', 'left alone, it follows whether the image is local');
+
+  await app.click('Settings');
+  boxes().find((b) => !/78\.5 MB/.test(b.closest('label').textContent)).click();
+  await app.settle();
+  await app.click('Save changes');
+  assert.equal(saved.items['container:plex'].image, 'auto', 'unticked again, the choice goes back to Lifeboat rather than being pinned to never');
   app.close();
 });

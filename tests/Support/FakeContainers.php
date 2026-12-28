@@ -20,6 +20,8 @@ final class FakeContainers implements ContainerHost
     /** @var list<array{name:string,driver:string,subnet:string,gateway:string}> */
     public array $networks = [];
     public bool $failStart = false;
+    public bool $failTag = false;
+    public bool $failCreate = false;
     /** Simulates a Docker daemon that cannot be reached. */
     public bool $down = false;
     /** @var (callable(string):void)|null called when a container is stopped */
@@ -34,7 +36,8 @@ final class FakeContainers implements ContainerHost
         foreach ($sources as $source) {
             $mounts[] = ['source' => $source, 'destination' => '/data'];
         }
-        $this->list[$name] = ['name' => $name, 'image' => "example/$name:latest", 'running' => $running, 'mounts' => $mounts, 'network' => 'bridge', 'ip' => ''];
+        $this->list[$name] = ['name' => $name, 'image' => "example/$name:latest", 'running' => $running, 'mounts' => $mounts, 'network' => 'bridge', 'ip' => '',
+            'localImage' => false, 'imageId' => "id-of-$name"];
     }
 
     public function containers(): array
@@ -76,7 +79,16 @@ final class FakeContainers implements ContainerHost
 
     public function saveImageCommand(string $image): array
     {
+        $this->calls[] = "save image $image";
         return ['cat', '--', $this->images[$image] ?? '/nonexistent-image'];
+    }
+
+    public function tagImage(string $id, string $name): void
+    {
+        $this->calls[] = "tag $id as $name";
+        if (!$this->failTag) {
+            $this->images[$name] = $this->imageDir . '/loaded.tar';
+        }
     }
 
     public function loadImageCommand(): array
@@ -88,7 +100,7 @@ final class FakeContainers implements ContainerHost
     public function create(string $name, array $spec): void
     {
         $this->calls[] = "create $name from {$spec['image']}";
-        if (!$this->hasImage((string) $spec['image']) && !is_file($this->imageDir . '/loaded.tar')) {
+        if ($this->failCreate || !$this->hasImage((string) $spec['image'])) {
             throw new RuntimeException("no such image: {$spec['image']}");
         }
         $this->add($name, [], false);

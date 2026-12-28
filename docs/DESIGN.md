@@ -97,32 +97,48 @@ Unraid at another DNS server for the restore.
 
 A restore normally downloads each image again from its registry. An image with no registry digest
 was built or loaded on the server and can be downloaded from nowhere, so it is saved by default.
+When Docker cannot describe an image, it is treated as local.
 Any other image is saved only when ticked. The choice per container is `image`: `auto` (save when
 local), `always` or `never`.
 
-The image is streamed from `docker save` straight into the backup as one file, `image.tar`, in its
+The image saved is the one the container runs, by its id, which need not be what its name points
+at today. It is streamed from `docker save` straight into the backup as one file, `image.tar`, in its
 own snapshot tagged `item=image:<name>` and listed in the manifest as the item's `imageSnapshot`.
 Nothing is written to disk or held in memory. It is saved after the container is running again.
 An unchanged image is read in full every run but stores almost nothing new. A failure to save an
-image is a warning; the container's data is still backed up.
+image is a warning; the container's data is still backed up, and old backups are not removed from
+that destination on that run, because one of them may hold the only copy of the image.
+
+A container with no folders at all can still be backed up for its image alone: the image snapshot
+is then the item's snapshot, and restore writes nothing to disk for it.
 
 On restore, when the container no longer exists and its image is not on the server, the saved
-image is streamed into `docker load` before the container is created. The pipe runs with
-`pipefail`, so a download that breaks off fails.
+image is streamed into `docker load` and given its name back before the container is created. The
+pipe runs with `pipefail`, so a download that breaks off fails, and in its own process group, so
+cancelling stops both programs.
 
 A container without an Unraid template cannot be recreated by Unraid. For those only, the manifest
 also holds the settings read from `docker inspect`, less whatever the image already sets:
-variables, folders, ports, network and fixed address, restart rule, devices, capabilities, labels,
-user, entry point and command. Restore runs `docker create` from them. Settings not in that list
-(memory and CPU limits other than pinning, health checks, log settings, named volumes' contents)
-are not kept.
+variables, folders and mounts, ports, network (another container's network by that container's
+name), an address fixed by hand, host name, restart rule, devices, added and dropped capabilities,
+read-only root, security options, sysctls, DNS servers, memory limit, shared memory size, CPU
+pinning, labels, user, working folder, terminal settings, entry point and command. Restore runs
+`docker create` from them and fails the item if that fails.
+
+What cannot be put back is recorded and named in the restore's result: networks beyond the first,
+graphics cards given with `--gpus`, ulimits, user namespaces, volumes shared from another
+container. Not kept and not reported: health checks, log settings, a fixed MAC address, the
+contents of named volumes. A container that shares another's network is only created if that
+other container already exists when its turn comes.
 
 ## Updates
 
 The web UI asks Unraid's plugin manager (`plugin check lifeboat.plg`) whether a newer version is
 published, at most every six hours and never while the page waits. When there is one, a banner
 offers it; the button runs `plugin update lifeboat.plg` detached, and the page reloads when the
-server answers with the new version. It is refused while a backup or restore holds the job lock.
+server answers with the new version. It is refused while a backup or restore holds the job lock; the plugin's installer checks the lock
+again. A job that starts in the seconds between that check and the files being replaced is not
+guarded against.
 
 ## Rules the code keeps
 
@@ -180,7 +196,8 @@ only with a figure read from the provider's own pricing page, with the date and 
 - The journal is held in memory. After a power cut during a restore, the half-restored folder is
   not rolled back automatically; the previous data is beside it, in a folder ending
   `.lifeboat-previous-<time>`.
-- A container with no folders selected is not backed up, so its image is not saved either.
+- An image restored from a backup has no registry digest afterwards, so Lifeboat then treats it as
+  local and saves it on every run, even if it was public to begin with.
 - Every saved image is read in full on every run, which takes time for large images.
 - Two servers must not share one folder or bucket prefix: their runs would be pruned together.
 - The freeze-through-the-guest-agent path has only been exercised by automated tests with a

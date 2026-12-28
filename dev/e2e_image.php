@@ -82,9 +82,9 @@ try {
     $restic = new Restic($runner, '/usr/local/sbin/lifeboat-restic', "$root/repo", 'e2e-password', [], "$root/cache");
     $restic->init();
     $started = microtime(true);
-    $saved = $restic->backupOutput('run1', 'image:' . NAME, BackupJob::IMAGE_FILE, $docker->saveImageCommand(IMAGE));
+    $saved = $restic->backupOutput('run1', 'image:' . NAME, BackupJob::IMAGE_FILE, $docker->saveImageCommand($found['imageId']));
     check($saved['snapshot'] !== '', 'saved as ' . $saved['snapshot'] . ' in ' . round(microtime(true) - $started, 1) . ' s, ' . round($saved['bytesAdded'] / 1e6) . ' MB stored');
-    $again = $restic->backupOutput('run2', 'image:' . NAME, BackupJob::IMAGE_FILE, $docker->saveImageCommand(IMAGE));
+    $again = $restic->backupOutput('run2', 'image:' . NAME, BackupJob::IMAGE_FILE, $docker->saveImageCommand($found['imageId']));
     check($again['bytesAdded'] < $saved['bytesAdded'] / 20, 'saving the same image again stores almost nothing: ' . round($again['bytesAdded'] / 1e3) . ' kB');
 
     echo "== The server loses the container and the image\n";
@@ -94,7 +94,9 @@ try {
 
     echo "== Restoring\n";
     $restic->pipe($saved['snapshot'], '/' . BackupJob::IMAGE_FILE, $docker->loadImageCommand());
-    check($docker->hasImage(IMAGE), 'the image is back under its name');
+    check(!$docker->hasImage(IMAGE), 'saved by its id, the image comes back without its name');
+    $docker->tagImage($found['imageId'], IMAGE);
+    check($docker->hasImage(IMAGE), 'and is given its name again');
     check(sh("docker image inspect --format '{{.Id}}' " . IMAGE) === $imageId, 'and it is the very same image');
     $docker->create(NAME, $spec);
     $docker->start(NAME);
@@ -114,6 +116,21 @@ try {
     } catch (Throwable $e) {
         check(true, 'reported: ' . substr($e->getMessage(), 0, 80));
     }
+    echo "== Cancelling stops both programs of a load\n";
+    $started = microtime(true);
+    $stopping = new Restic(new ProcessRunner(static fn (): bool => microtime(true) - $started > 2), '/usr/local/sbin/lifeboat-restic', "$root/repo", 'e2e-password', [], "$root/cache");
+    try {
+        // A reader that never finishes stands in for a very large image.
+        $stopping->pipe($saved['snapshot'], '/' . BackupJob::IMAGE_FILE, ['sleep', '8642']);
+        check(false, 'a cancelled load must not report success');
+    } catch (Throwable $e) {
+        check(microtime(true) - $started < 15, 'stopped ' . round(microtime(true) - $started, 1) . ' s after being asked');
+    }
+    for ($i = 0; $i < 20 && sh('pgrep -x sleep -a | grep 8642', false) !== ''; $i++) {
+        usleep(250_000);
+    }
+    check(sh('pgrep -x sleep -a | grep 8642', false) === '', 'and nothing was left running after ' . ($i * 0.25) . ' s');
+
     echo "\nPASSED\n";
 } finally {
     cleanup($root);

@@ -188,6 +188,8 @@ final class Api
                 'image' => $item['container']['image'] ?? '',
                 'presentHere' => $item['type'] === 'folder' ? is_dir((string) ($item['paths'][0] ?? '')) : isset($live[$item['id']]),
                 'hasTemplate' => ($item['container']['templateXml'] ?? '') !== '' || ($item['vm']['xml'] ?? '') !== '',
+                'hasSettings' => is_array($item['container']['spec'] ?? null),
+                'hasImage' => ($item['imageSnapshot'] ?? '') !== '',
             ];
         }
         return ['created' => $manifest['created'] ?? '', 'hostname' => $manifest['hostname'] ?? '',

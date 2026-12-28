@@ -5,6 +5,7 @@ declare(strict_types=1);
 namespace Lifeboat\Tests\Unit;
 
 use Lifeboat\Api;
+use Lifeboat\Files;
 use Lifeboat\System\ProcResult;
 use Lifeboat\System\Runner;
 use Lifeboat\Tests\Support\TestEnv;
@@ -67,7 +68,7 @@ final class UpdaterTest extends TestCase
         $found = $this->updater('2099.01.01')->check(false, 1800000000);
         self::assertTrue($found['available'], "newer than $current");
         self::assertSame('2099.01.01', $found['latest']);
-        self::assertSame([['plugin', 'check', 'lifeboat.plg'], ['plugin', 'version', '/tmp/plugins/lifeboat.plg']], $this->ran);
+        self::assertSame([[Updater::BIN, 'check', 'lifeboat.plg'], [Updater::BIN, 'version', '/tmp/plugins/lifeboat.plg']], $this->ran);
 
         $this->ran = [];
         self::assertSame('2099.01.01', $this->updater('2099.02.02')->check(false, 1800000100)['latest'], 'asked again only after some hours');
@@ -81,6 +82,39 @@ final class UpdaterTest extends TestCase
         self::assertFalse($this->updater('2099.01.01', false)->check(true, 1800000000)['available']);
         self::assertFalse($this->updater('<script>alert(1)</script>')->check(true, 1800000000)['available']);
         self::assertSame('', $this->updater('2099; rm -rf /')->check(true, 1800000000)['latest']);
+    }
+
+    public function testAFailedCheckDoesNotForgetAnUpdateAlreadyFound(): void
+    {
+        $this->updater('2099.01.01')->check(true, 1800000000);
+        $after = $this->updater('2099.01.01', false)->check(true, 1800000100);
+        self::assertSame('2099.01.01', $after['latest']);
+        self::assertSame(1800000100, $after['checked']);
+    }
+
+    public function testUpdatingRunsThePluginManagerUnlessAJobHoldsTheLock(): void
+    {
+        $this->updater('2099.01.01')->check(true, 1800000000);
+        $launched = [];
+        $api = new Api($this->env->app, static function (array $args) use (&$launched): void {
+            $launched[] = $args;
+        });
+        Files::ensureDir($this->env->paths->stateDir);
+        $lock = fopen($this->env->paths->lockFile(), 'c');
+        self::assertNotFalse($lock);
+        flock($lock, LOCK_EX);
+        try {
+            $api->handle('update', []);
+            self::fail('a running job must block the update');
+        } catch (RuntimeException $e) {
+            self::assertStringContainsString('is running', $e->getMessage());
+        }
+        self::assertSame([], $launched);
+        flock($lock, LOCK_UN);
+        fclose($lock);
+
+        self::assertSame(['started' => true], $api->handle('update', []));
+        self::assertSame([[Updater::BIN, 'update', 'lifeboat.plg']], $launched);
     }
 
     public function testUpdatingIsRefusedWhenThereIsNothingNewerOrAJobIsRunning(): void
