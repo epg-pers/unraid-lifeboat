@@ -417,7 +417,9 @@ final class BackupRestoreTest extends TestCase
         $dir = $this->env->container('busy', ['f' => str_repeat('x', 100000)]);
         $config = $this->env->config(['container:busy' => ['enabled' => true, 'mode' => 'stop', 'paths' => [$dir]]]);
         // The user presses Cancel while the container is stopped for its copy.
-        $this->env->containers->onStop = fn () => touch($this->env->paths->cancelFile());
+        $this->env->containers->onStop = function (string $name): void {
+            touch($this->env->paths->cancelFile());
+        };
         $run = $this->backup($config);
         self::assertSame('cancelled', $run['status']);
         self::assertStringContainsString('started again', $run['message']);
