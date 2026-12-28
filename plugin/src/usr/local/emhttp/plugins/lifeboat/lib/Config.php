@@ -1,0 +1,256 @@
+<?php
+
+declare(strict_types=1);
+
+namespace Lifeboat;
+
+use InvalidArgumentException;
+
+/**
+ * Loads, validates and saves Lifeboat's settings.
+ *
+ * The file lives on the flash drive so it survives reboots and is itself backed up.
+ */
+final class Config
+{
+    public const VERSION = 1;
+    public const MIN_PASSWORD_LENGTH = 12;
+
+    public function __construct(private readonly Paths $paths, private readonly Providers $providers)
+    {
+    }
+
+    /**
+     * @return array<string,mixed>
+     */
+    public static function defaults(): array
+    {
+        return [
+            'version' => self::VERSION,
+            'setupComplete' => false,
+            'password' => '',
+            'destinations' => [],
+            'items' => [],
+            'schedule' => ['enabled' => true, 'frequency' => 'daily', 'time' => '03:00', 'weekday' => 0],
+            'retention' => ['daily' => 7, 'weekly' => 4, 'monthly' => 6],
+            'limits' => ['uploadKbps' => 0, 'stopTimeout' => 60],
+            'notify' => ['onSuccess' => false, 'onFailure' => true, 'staleDays' => 3],
+            'verify' => ['checkWeekly' => true, 'testRestoreMonthly' => true],
+        ];
+    }
+
+    public function exists(): bool
+    {
+        return is_file($this->paths->configFile());
+    }
+
+    /**
+     * @return array<string,mixed>
+     */
+    public function load(): array
+    {
+        $stored = Files::readJson($this->paths->configFile()) ?? [];
+        $config = self::defaults();
+        foreach ($config as $key => $default) {
+            if (!array_key_exists($key, $stored)) {
+                continue;
+            }
+            $config[$key] = is_array($default) && $default !== [] && !array_is_list($default) && is_array($stored[$key])
+                ? array_merge($default, $stored[$key])
+                : $stored[$key];
+        }
+        return $config;
+    }
+
+    /**
+     * Validates and stores a complete configuration.
+     *
+     * @param array<string,mixed> $config
+     * @return array<string,mixed> the cleaned configuration as saved
+     */
+    public function save(array $config): array
+    {
+        $clean = $this->validate($config);
+        Files::writeJson($this->paths->configFile(), $clean);
+        return $clean;
+    }
+
+    /**
+     * @param array<string,mixed> $config
+     * @return array<string,mixed>
+     */
+    public function validate(array $config): array
+    {
+        $d = self::defaults();
+        $clean = $d;
+        $clean['setupComplete'] = !empty($config['setupComplete']);
+
+        $password = (string) ($config['password'] ?? '');
+        if ($password !== '' && strlen($password) < self::MIN_PASSWORD_LENGTH) {
+            throw new InvalidArgumentException('The encryption password must be at least ' . self::MIN_PASSWORD_LENGTH . ' characters.');
+        }
+        if ($clean['setupComplete'] && $password === '') {
+            throw new InvalidArgumentException('An encryption password is required.');
+        }
+        $clean['password'] = $password;
+
+        $clean['destinations'] = [];
+        $seen = [];
+        foreach ((array) ($config['destinations'] ?? []) as $dest) {
+            $dest = (array) $dest;
+            $id = (string) ($dest['id'] ?? '');
+            if (preg_match('/^[a-z0-9-]{1,40}$/', $id) !== 1 || isset($seen[$id])) {
+                throw new InvalidArgumentException('Each destination needs a unique id.');
+            }
+            $seen[$id] = true;
+            $provider = (string) ($dest['provider'] ?? '');
+            $name = trim((string) ($dest['name'] ?? ''));
+            $clean['destinations'][] = [
+                'id' => $id,
+                'name' => $name !== '' ? mb_substr($name, 0, 60) : (string) $this->providers->get($provider)['name'],
+                'provider' => $provider,
+                'enabled' => !array_key_exists('enabled', $dest) || !empty($dest['enabled']),
+                'settings' => $this->providers->validate($provider, (array) ($dest['settings'] ?? [])),
+            ];
+        }
+        if ($clean['setupComplete'] && $clean['destinations'] === []) {
+            throw new InvalidArgumentException('At least one destination is required.');
+        }
+
+        $clean['items'] = [];
+        foreach ((array) ($config['items'] ?? []) as $itemId => $item) {
+            $itemId = (string) $itemId;
+            $item = (array) $item;
+            if (preg_match('/^(flash|vms|container:[A-Za-z0-9][A-Za-z0-9_.-]*)$/', $itemId) !== 1) {
+                throw new InvalidArgumentException("Unknown item: $itemId");
+            }
+            $paths = [];
+            foreach ((array) ($item['paths'] ?? []) as $path) {
+                $paths[] = self::cleanPath((string) $path);
+            }
+            $excludes = [];
+            foreach ((array) ($item['excludes'] ?? []) as $pattern) {
+                $pattern = trim((string) $pattern);
+                if ($pattern !== '' && preg_match('/[\x00-\x1f]/', $pattern) !== 1) {
+                    $excludes[] = $pattern;
+                }
+            }
+            $mode = (string) ($item['mode'] ?? 'stop');
+            $clean['items'][$itemId] = [
+                'enabled' => !empty($item['enabled']),
+                'mode' => in_array($mode, ['stop', 'live'], true) ? $mode : 'stop',
+                'paths' => array_values(array_unique($paths)),
+                'excludes' => array_values(array_unique($excludes)),
+            ];
+        }
+
+        $s = array_merge($d['schedule'], (array) ($config['schedule'] ?? []));
+        if (preg_match('/^([01]\d|2[0-3]):[0-5]\d$/', (string) $s['time']) !== 1) {
+            throw new InvalidArgumentException('The backup time must look like 03:00.');
+        }
+        $clean['schedule'] = [
+            'enabled' => !empty($s['enabled']),
+            'frequency' => in_array($s['frequency'], ['daily', 'weekly'], true) ? $s['frequency'] : 'daily',
+            'time' => (string) $s['time'],
+            'weekday' => self::clamp($s['weekday'], 0, 6),
+        ];
+
+        $r = array_merge($d['retention'], (array) ($config['retention'] ?? []));
+        $clean['retention'] = [
+            'daily' => self::clamp($r['daily'], 1, 365),
+            'weekly' => self::clamp($r['weekly'], 0, 520),
+            'monthly' => self::clamp($r['monthly'], 0, 240),
+        ];
+
+        $l = array_merge($d['limits'], (array) ($config['limits'] ?? []));
+        $clean['limits'] = [
+            'uploadKbps' => self::clamp($l['uploadKbps'], 0, 10_000_000),
+            'stopTimeout' => self::clamp($l['stopTimeout'], 5, 600),
+        ];
+
+        $n = array_merge($d['notify'], (array) ($config['notify'] ?? []));
+        $clean['notify'] = [
+            'onSuccess' => !empty($n['onSuccess']),
+            'onFailure' => !empty($n['onFailure']),
+            'staleDays' => self::clamp($n['staleDays'], 0, 365),
+        ];
+
+        $v = array_merge($d['verify'], (array) ($config['verify'] ?? []));
+        $clean['verify'] = [
+            'checkWeekly' => !empty($v['checkWeekly']),
+            'testRestoreMonthly' => !empty($v['testRestoreMonthly']),
+        ];
+
+        return $clean;
+    }
+
+    /**
+     * The configuration with every secret blanked, safe to send to the browser.
+     *
+     * @param array<string,mixed> $config
+     * @return array<string,mixed>
+     */
+    public function redact(array $config): array
+    {
+        $config['hasPassword'] = ($config['password'] ?? '') !== '';
+        $config['password'] = '';
+        foreach ($config['destinations'] as &$dest) {
+            foreach ($this->providers->secretFields((string) $dest['provider']) as $key) {
+                $dest['secretsSet'][$key] = ($dest['settings'][$key] ?? '') !== '';
+                $dest['settings'][$key] = '';
+            }
+        }
+        unset($dest);
+        return $config;
+    }
+
+    /**
+     * Fills blank secrets in an incoming configuration from the stored one,
+     * so the browser never needs to hold them.
+     *
+     * @param array<string,mixed> $incoming
+     * @param array<string,mixed> $stored
+     * @return array<string,mixed>
+     */
+    public function mergeSecrets(array $incoming, array $stored): array
+    {
+        if (($incoming['password'] ?? '') === '') {
+            $incoming['password'] = $stored['password'] ?? '';
+        }
+        $storedById = [];
+        foreach ((array) ($stored['destinations'] ?? []) as $dest) {
+            $storedById[(string) $dest['id']] = $dest;
+        }
+        foreach ((array) ($incoming['destinations'] ?? []) as $i => $dest) {
+            $old = $storedById[(string) ($dest['id'] ?? '')] ?? null;
+            if ($old === null || ($old['provider'] ?? '') !== ($dest['provider'] ?? '')) {
+                continue;
+            }
+            foreach ($this->providers->secretFields((string) $dest['provider']) as $key) {
+                if (($dest['settings'][$key] ?? '') === '') {
+                    $incoming['destinations'][$i]['settings'][$key] = $old['settings'][$key] ?? '';
+                }
+            }
+        }
+        return $incoming;
+    }
+
+    public static function cleanPath(string $path): string
+    {
+        $path = rtrim(trim($path), '/');
+        if ($path === '' || $path[0] !== '/' || preg_match('/[\x00-\x1f]/', $path) === 1) {
+            throw new InvalidArgumentException('Folders must be full paths starting with /');
+        }
+        foreach (explode('/', $path) as $part) {
+            if ($part === '..' || $part === '.') {
+                throw new InvalidArgumentException("Folder $path is not allowed.");
+            }
+        }
+        return $path;
+    }
+
+    private static function clamp(mixed $value, int $min, int $max): int
+    {
+        return max($min, min($max, (int) $value));
+    }
+}

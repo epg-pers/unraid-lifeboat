@@ -1,0 +1,98 @@
+<?php
+
+declare(strict_types=1);
+
+namespace Lifeboat\System;
+
+use RuntimeException;
+
+/**
+ * Runs real processes. A stop check lets a running job be cancelled between output lines.
+ */
+final class ProcessRunner implements Runner
+{
+    public const CANCELLED = 130;
+    public const TIMED_OUT = 124;
+
+    /** @var (callable():bool)|null */
+    private $shouldStop;
+
+    /**
+     * @param (callable():bool)|null $shouldStop
+     */
+    public function __construct(?callable $shouldStop = null)
+    {
+        $this->shouldStop = $shouldStop;
+    }
+
+    public function run(array $argv, array $env = [], ?string $stdin = null, ?callable $onLine = null, int $timeout = 0): ProcResult
+    {
+        $spec = [0 => ['pipe', 'r'], 1 => ['pipe', 'w'], 2 => ['pipe', 'w']];
+        $fullEnv = array_merge(getenv(), $env);
+        $proc = proc_open($argv, $spec, $pipes, null, $fullEnv);
+        if (!is_resource($proc)) {
+            throw new RuntimeException('Could not start ' . $argv[0]);
+        }
+        if ($stdin !== null) {
+            fwrite($pipes[0], $stdin);
+        }
+        fclose($pipes[0]);
+        stream_set_blocking($pipes[1], false);
+        stream_set_blocking($pipes[2], false);
+
+        $out = '';
+        $err = '';
+        $pending = '';
+        $cancelled = false;
+        $timedOut = false;
+        $deadline = $timeout > 0 ? microtime(true) + $timeout : null;
+        $open = [1 => $pipes[1], 2 => $pipes[2]];
+        while ($open !== []) {
+            $read = array_values($open);
+            $write = null;
+            $except = null;
+            if (@stream_select($read, $write, $except, 1) === false) {
+                break;
+            }
+            foreach ($read as $stream) {
+                $chunk = (string) fread($stream, 65536);
+                $isOut = $stream === $pipes[1];
+                if ($chunk === '' && feof($stream)) {
+                    unset($open[$isOut ? 1 : 2]);
+                    continue;
+                }
+                if ($isOut) {
+                    $out .= $chunk;
+                    if ($onLine !== null) {
+                        $pending .= $chunk;
+                        while (($pos = strpos($pending, "\n")) !== false) {
+                            $onLine(substr($pending, 0, $pos));
+                            $pending = substr($pending, $pos + 1);
+                        }
+                    }
+                } else {
+                    $err .= $chunk;
+                }
+            }
+            if (!$cancelled && !$timedOut && $this->shouldStop !== null && ($this->shouldStop)()) {
+                $cancelled = true;
+                proc_terminate($proc, 15);
+            }
+            if (!$cancelled && !$timedOut && $deadline !== null && microtime(true) > $deadline) {
+                $timedOut = true;
+                proc_terminate($proc, 9);
+            }
+        }
+        if ($onLine !== null && $pending !== '') {
+            $onLine($pending);
+        }
+        fclose($pipes[1]);
+        fclose($pipes[2]);
+        $code = proc_close($proc);
+        return new ProcResult(match (true) {
+            $cancelled => self::CANCELLED,
+            $timedOut => self::TIMED_OUT,
+            default => $code,
+        }, $out, $err);
+    }
+}

@@ -1,0 +1,48 @@
+{
+  "id": "r2",
+  "name": "Cloudflare R2",
+  "order": 10,
+  "engine": "s3",
+  "help": "Create an R2 API token with Object Read & Write on your bucket.",
+  "fields": [
+    {
+      "key": "account_id",
+      "label": "Account ID",
+      "type": "text",
+      "required": true
+    },
+    {
+      "key": "bucket",
+      "label": "Bucket name",
+      "type": "text",
+      "required": true
+    },
+    {
+      "key": "access_key_id",
+      "label": "Access key ID",
+      "type": "text",
+      "required": true
+    },
+    {
+      "key": "secret_access_key",
+      "label": "Secret access key",
+      "type": "secret",
+      "required": true
+    },
+    {
+      "key": "prefix",
+      "label": "Folder inside the bucket",
+      "type": "text",
+      "required": false,
+      "default": "lifeboat",
+      "help": "Use a different folder for each server sharing this bucket."
+    }
+  ],
+  "endpoint": "https://{account_id}.r2.cloudflarestorage.com",
+  "pricing": {
+    "storagePerGbMonthUsd": 0.0185,
+    "freeGb": 10,
+    "checked": "2026-12-28",
+    "source": "https://developers.cloudflare.com/r2/pricing/"
+  }
+}

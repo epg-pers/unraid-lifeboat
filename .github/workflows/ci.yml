@@ -1,0 +1,72 @@
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: true
+
+env:
+  RESTIC_VERSION: 0.20.0
+
+jobs:
+  php:
+    name: PHP checks and tests
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: shivammathur/setup-php@v2
+        with:
+          php-version: '8.3'
+          coverage: none
+          tools: composer:v2
+      - name: Install restic
+        run: |
+          curl -sSL -o restic.bz2 "https://github.com/restic/restic/releases/download/v${RESTIC_VERSION}/restic_${RESTIC_VERSION}_linux_amd64.bz2"
+          curl -sSL -o SHA256SUMS "https://github.com/restic/restic/releases/download/v${RESTIC_VERSION}/SHA256SUMS"
+          grep "restic_${RESTIC_VERSION}_linux_amd64.bz2" SHA256SUMS | sed 's/restic_.*/restic.bz2/' | sha256sum -c -
+          bunzip2 restic.bz2 && chmod +x restic && sudo mv restic /usr/local/bin/restic && rm SHA256SUMS
+          restic version
+      - run: composer install --no-interaction --no-progress
+      - name: Syntax
+        run: find plugin tests -name '*.php' -o -name '*.page' -o -name 'lifeboat-worker' | xargs -n1 php -l
+      - name: Coding standard
+        run: composer cs
+      - name: Static analysis
+        run: composer stan
+      - name: Tests
+        run: composer test
+
+  frontend:
+    name: Front-end checks
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - run: npm ci
+      - run: npm run lint
+      - run: npm test
+
+  package:
+    name: Build package
+    runs-on: ubuntu-latest
+    needs: [php, frontend]
+    steps:
+      - uses: actions/checkout@v4
+      - name: Shell checks
+        run: shellcheck plugin/build.sh dev/*.sh
+      - name: Build
+        run: bash plugin/build.sh dist
+      - uses: actions/upload-artifact@v4
+        with:
+          name: lifeboat-package
+          path: dist/
+          retention-days: 14
