@@ -31,6 +31,26 @@ final class WorkerTest extends TestCase
         }
     }
 
+    public function testStorageFiguresThatCannotBeSavedDoNotFailTheBackup(): void
+    {
+        $dir = $this->env->container('app', ['f' => 'x']);
+        $this->env->config(['container:app' => ['enabled' => true, 'mode' => 'stop', 'paths' => [$dir]]]);
+        // A folder where the file should be: writing it fails.
+        mkdir($this->env->paths->configDir . '/usage.json');
+
+        self::assertSame(Worker::EXIT_OK, (new Worker($this->env->app))->main(['backup', '--trigger', 'manual']));
+        self::assertSame('success', $this->env->app->history->all()[0]['status']);
+        self::assertSame([], $this->env->app->usage->all());
+    }
+
+    public function testAFailedBackupRecordsNoStorageFigure(): void
+    {
+        $this->env->config(['container:app' => ['enabled' => true, 'mode' => 'stop', 'paths' => ['/nonexistent/lifeboat-test']]]);
+        (new Worker($this->env->app))->main(['backup', '--trigger', 'manual']);
+        self::assertNotSame('success', $this->env->app->history->all()[0]['status']);
+        self::assertSame([], $this->env->app->usage->all());
+    }
+
     public function testABackupRunsRecordsHistoryAndFirstCleansUpAfterAKilledJob(): void
     {
         $dir = $this->env->container('app', ['f' => 'x']);
@@ -45,7 +65,6 @@ final class WorkerTest extends TestCase
         $usage = $this->env->app->usage->all();
         self::assertCount(1, $usage, 'what the backup takes up is noted for the storage chart');
         self::assertGreaterThan(0, $usage[0]['bytes']['local']);
-        self::assertSame($usage, $this->env->app->usage->all());
         self::assertSame($usage, (new Api($this->env->app))->handle('bootstrap', [])['usage']);
         self::assertTrue((new Journal($this->env->paths))->isEmpty());
         self::assertFileDoesNotExist($this->env->paths->cancelFile());

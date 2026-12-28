@@ -574,7 +574,7 @@ test('an image that exists only here is saved by default, and a public one can b
 
 test('the dashboard charts storage over time and lists what takes the space', async () => {
   const boot = configured();
-  boot.usage = [{ t: 1799000000, bytes: { 'cloudflare-r2': 40e9 } }, { t: 1799086400, bytes: { 'cloudflare-r2': 42e9 } }, { t: 1799172800, bytes: { 'cloudflare-r2': 61.3e9 } }];
+  boot.usage = [{ t: 1799000000, bytes: { 'cloudflare-r2': 40e9, 'removed-since': 900e9 } }, { t: 1799086400, bytes: { 'cloudflare-r2': 42e9 } }, { t: 1799172800, bytes: { 'cloudflare-r2': 61.3e9 } }];
   boot.history = [{ id: 'r1', type: 'backup', trigger: 'schedule', status: 'success', message: 'ok', started: 1799172000, finished: 1799172800, bytesAdded: 5,
     items: [{ id: 'container:plex', name: 'plex', status: 'success', message: '', bytesTotal: 2.5e9, bytesAdded: 3e6 },
       { id: 'vm:<b>HA', name: '<b>HA', status: 'success', message: '', bytesTotal: 44.6e9, bytesAdded: 1.2e9 }] }];
@@ -600,7 +600,7 @@ test('the dashboard charts storage over time and lists what takes the space', as
 
 test('no storage card before the first backup, and a note instead of a line after only one', async () => {
   const empty = await start({ bootstrap: () => configured(), stats: () => ({ bytes: 0, snapshots: 0, monthlyUsd: 0 }), checkUpdate: () => ({ update: {} }) });
-  assert.doesNotMatch(empty.text(), /What takes the space|Storage over time/);
+  assert.doesNotMatch(empty.text(), /What takes the space|What your backups take up/);
   assert.equal(empty.window.document.querySelector('svg.lb-chart'), null);
   empty.close();
 
@@ -629,6 +629,7 @@ test('settings show the version and can check for updates by hand', async () => 
   assert.match(app.text(), /This is the latest version\. Checked/);
   await app.click('Check for updates');
   assert.equal(forced[forced.length - 1], true, 'a check by hand does not use the remembered answer');
+  assert.equal(app.window.document.activeElement.textContent, 'Check for updates');
   assert.match(app.text(), /You have the latest version\./);
 
   answer = Object.assign({}, answer, { ok: false });
@@ -639,5 +640,6 @@ test('settings show the version and can check for updates by hand', async () => 
   await app.click('Check for updates');
   assert.match(app.text(), /Lifeboat 2027\.01\.05 is available\. You have 2026\.12\.28e\./, 'the banner appears');
   assert.match(app.text(), /Use the Update now button at the top/);
+  assert.equal(app.window.document.activeElement.textContent, 'Check for updates', 'the keyboard stays on the button although a banner appeared above it');
   app.close();
 });

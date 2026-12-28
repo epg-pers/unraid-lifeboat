@@ -134,6 +134,8 @@ test('usageSeries: totals every destination, carrying one forward when it was no
     { t: 3, bytes: { b: 80 } },
   ]), [{ t: 1, bytes: 150 }, { t: 2, bytes: 170 }, { t: 3, bytes: 200 }]);
   assert.deepEqual(U.usageSeries(undefined), []);
+  const mixed = [{ t: 3, bytes: { a: 30, gone: 500 } }, { t: 1, bytes: { gone: 400 } }, { t: 2, bytes: { a: 20, gone: 450 } }];
+  assert.deepEqual(U.usageSeries(mixed, ['a']), [{ t: 2, bytes: 20 }, { t: 3, bytes: 30 }], 'a removed destination is left out, and points are put in order');
 });
 
 test('chartLayout: starts at zero, ends on a round figure, and survives one point or none', () => {
@@ -165,6 +167,12 @@ test('itemUsage: size from the newest good backup, new data summed over the back
   ]);
   assert.equal(usage.backups, 2);
   assert.deepEqual(usage.rows, [{ id: 'b', name: 'beta', size: 900, added: 5 }, { id: 'a', name: 'alpha', size: 500, added: 40 }]);
+
+  const failedNow = U.itemUsage([
+    run('warning', [{ id: 'a', name: 'alpha', status: 'failed', bytesTotal: 0, bytesAdded: 0 }]),
+    run('success', [{ id: 'a', name: 'alpha', status: 'success', bytesTotal: 700, bytesAdded: 9 }]),
+  ]);
+  assert.deepEqual(failedNow.rows, [{ id: 'a', name: 'alpha', size: 700, added: 9 }], 'an item that failed last night keeps the size it had when it last worked');
   assert.deepEqual(U.itemUsage([]), { rows: [], backups: 0 });
   assert.deepEqual(U.itemUsage(undefined), { rows: [], backups: 0 });
 });

@@ -34,7 +34,8 @@ final class Updater
         $cached = Files::readJson($this->cacheFile()) ?? [];
         $latest = (string) ($cached['latest'] ?? '');
         return ['current' => $current, 'latest' => $latest, 'available' => self::newer($latest, $current), 'checked' => (int) ($cached['checked'] ?? 0),
-            'ok' => !empty($cached['ok'])];
+            // A file written before this flag existed holds an answer only if the check worked.
+            'ok' => (bool) ($cached['ok'] ?? $latest !== '')];
     }
 
     /**

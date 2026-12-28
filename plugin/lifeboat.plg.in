@@ -15,6 +15,9 @@
 
 <CHANGES>
 ### &version;
+- Fixes from review of the storage card and the About section.
+
+### 2026.12.28f
 - Dashboard: storage over time, and what each item takes up.
 - Settings: installed version and a Check for updates button.
 

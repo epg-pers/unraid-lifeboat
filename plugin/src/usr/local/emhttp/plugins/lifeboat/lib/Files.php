@@ -34,7 +34,7 @@ final class Files
             throw new RuntimeException("Could not write $tmp");
         }
         @chmod($tmp, $mode);
-        if (!rename($tmp, $file)) {
+        if (!@rename($tmp, $file)) {
             @unlink($tmp);
             throw new RuntimeException("Could not replace $file");
         }

@@ -91,6 +91,8 @@ final class UpdaterTest extends TestCase
         self::assertSame('2099.01.01', $after['latest']);
         self::assertSame(1800000100, $after['checked']);
         self::assertFalse($after['ok'], 'but it says that the last check got no answer');
+        Files::writeJson($this->env->paths->stateDir . '/update.json', ['latest' => '2099.01.01', 'checked' => 1800000000]);
+        self::assertTrue($this->updater('2099.01.01')->known()['ok'], 'an answer remembered by an older version counts as an answer');
         self::assertTrue($this->updater('2099.01.01')->check(true, 1800000200)['ok']);
     }
 

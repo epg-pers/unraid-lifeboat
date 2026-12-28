@@ -170,6 +170,9 @@ final class Worker
         return $run;
     }
 
+    /** Seconds to wait for one destination's size: the job is not finished until this is. */
+    private const MEASURE_TIMEOUT = 120;
+
     /**
      * Notes how much each destination holds now, while the backup engine's index is still at hand.
      * It is only for the storage chart, so a failure here is logged and nothing more.
@@ -180,18 +183,23 @@ final class Worker
     private function recordUsage(array $config, array $run, JobState $state): void
     {
         $bytes = [];
+        $state->step('Measuring storage');
         foreach ($config['destinations'] as $destination) {
             $id = (string) $destination['id'];
             if (($run['destinations'][$id]['manifest'] ?? '') === '') {
                 continue;
             }
             try {
-                $bytes[$id] = $this->app->destinations->restic($destination, (string) $config['password'])->stats()['bytes'];
+                $bytes[$id] = $this->app->destinations->restic($destination, (string) $config['password'])->stats(self::MEASURE_TIMEOUT)['bytes'];
             } catch (Throwable $e) {
                 $state->log("The size of {$destination['name']} could not be measured: {$e->getMessage()}");
             }
         }
-        $this->app->usage->record(time(), $bytes);
+        try {
+            $this->app->usage->record(time(), $bytes);
+        } catch (Throwable $e) {
+            $state->log("The storage figures could not be saved: {$e->getMessage()}");
+        }
     }
 
     /**
