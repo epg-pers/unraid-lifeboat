@@ -27,7 +27,20 @@ everything it made. Lifeboat's own settings are saved first and put back afterwa
 backs up to a folder under `/tmp` on the server; set `LIFEBOAT_DEST` to a destination entry (JSON)
 to test a cloud provider.
 
+### Virtual machines
+
+```
+php dev/e2e_vm.php
+```
+
+Run it on the Unraid server itself, from a copy of the repository. It creates a 64 MB machine named
+`lifeboat-e2e-vm`, backs it up while it runs, destroys it, restores it and compares the disk bit
+for bit, then proves that a snapshot left by a killed backup or a reboot is merged. It uses its own
+settings and storage under `/tmp`, so the installed Lifeboat and its backups are not touched.
+
 ## What is not tested automatically
+
+- Freezing a guest's filesystems through the guest agent: the test machine has none.
 
 - Restoring onto a blank server. The integration tests simulate it; no test wipes a real server.
 - Applying restored network, user and system settings, which need a reboot.

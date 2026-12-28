@@ -100,18 +100,81 @@
           el('div', { class: 'lb-actions' },
             el('button', { type: 'button', class: 'lb-btn lb-btn-secondary', onclick: function () { close(false); } }, 'Cancel'),
             el('button', { type: 'button', class: 'lb-btn ' + (danger ? 'lb-btn-danger' : 'lb-btn-primary'), onclick: function () { close(true); } }, confirmLabel))));
-      overlay.addEventListener('keydown', function (e) {
-        if (e.key === 'Escape') close(false);
-        if (e.key !== 'Tab') return;
-        // Keep the keyboard inside the dialog while it is open.
-        const stops = overlay.querySelectorAll('button');
-        const first = stops[0];
-        const last = stops[stops.length - 1];
-        if (e.shiftKey && document.activeElement === first) { e.preventDefault(); last.focus(); }
-        else if (!e.shiftKey && document.activeElement === last) { e.preventDefault(); first.focus(); }
-      });
+      trapKeys(overlay, function () { close(false); });
       document.body.appendChild(overlay);
       overlay.querySelector('.lb-btn-secondary').focus();
+    });
+  }
+
+  /** Escape closes the dialog, and Tab stays inside it while it is open. */
+  function trapKeys(overlay, onEscape) {
+    overlay.addEventListener('keydown', function (e) {
+      if (e.key === 'Escape') onEscape();
+      if (e.key !== 'Tab') return;
+      const stops = Array.prototype.filter.call(overlay.querySelectorAll('button'), function (b) { return !b.disabled; });
+      const first = stops[0];
+      const last = stops[stops.length - 1];
+      if (e.shiftKey && document.activeElement === first) { e.preventDefault(); last.focus(); }
+      else if (!e.shiftKey && document.activeElement === last) { e.preventDefault(); first.focus(); }
+    });
+  }
+
+  /**
+   * Lets the user walk the server's shares and pick one folder.
+   * Resolves to the chosen path, or null when cancelled.
+   */
+  function folderDialog() {
+    return new Promise(function (resolve) {
+      const opener = document.activeElement;
+      const close = function (answer) {
+        overlay.remove();
+        if (opener && document.contains(opener)) opener.focus();
+        resolve(answer);
+      };
+      const where = el('p', { class: 'lb-browse-path', 'aria-live': 'polite' });
+      const list = el('div', { class: 'lb-browse' });
+      const status = el('p', { class: 'lb-help', role: 'status' });
+      const cancel = el('button', { type: 'button', class: 'lb-btn lb-btn-secondary', onclick: function () { close(null); } }, 'Cancel');
+      const choose = el('button', { type: 'button', class: 'lb-btn lb-btn-primary', disabled: true }, 'Back up this folder');
+      let current = null;
+      let asked = 0;
+      choose.addEventListener('click', function () { if (current && current.selectable && !choose.disabled) close(current.path); });
+      const row = function (label, path) {
+        return el('button', { type: 'button', class: 'lb-browse-row', onclick: function () { open(path); } }, label);
+      };
+      const open = async function (path) {
+        // Only the newest request counts, and nothing can be chosen while it is on its way.
+        const mine = ++asked;
+        status.textContent = 'Opening…';
+        choose.disabled = true;
+        let answer;
+        try {
+          answer = await api('browse', { path: path });
+        } catch (e) {
+          if (mine !== asked) return;
+          status.textContent = e.message;
+          choose.disabled = !(current && current.selectable);
+          return;
+        }
+        if (mine !== asked) return;
+        current = answer;
+        where.textContent = current.path;
+        choose.disabled = !current.selectable;
+        status.textContent = current.selectable ? (current.folders.length === 0 ? 'No folders inside this one.' : '') : 'Open a share or pool, then choose a folder inside it.';
+        list.replaceChildren();
+        if (current.parent) list.appendChild(row('↑ Up one level', current.parent));
+        current.folders.forEach(function (name) { list.appendChild(row(name, current.path + '/' + name)); });
+        const first = list.querySelector('button');
+        (first || cancel).focus();
+      };
+      const overlay = el('div', { class: 'lb-overlay', role: 'dialog', 'aria-modal': 'true', 'aria-label': 'Choose a folder to back up' },
+        el('div', { class: 'lb-dialog' },
+          el('h3', { text: 'Choose a folder to back up' }), where, list, status,
+          el('div', { class: 'lb-actions' }, cancel, choose)));
+      trapKeys(overlay, function () { close(null); });
+      document.body.appendChild(overlay);
+      cancel.focus();
+      open('');
     });
   }
 
@@ -316,10 +379,12 @@
     S.boot.items.forEach(function (i) { inventory[i.id] = i; });
     const rows = Object.keys(items).map(function (id) {
       const item = items[id];
-      const info = inventory[id] || (id.indexOf('container:') === 0
-        ? { id: id, type: 'container', name: id.replace('container:', ''), detail: 'This container no longer exists.', dataPaths: item.paths, otherPaths: [] }
-        : { id: id, type: id, name: id === 'flash' ? 'Unraid settings (flash drive)' : 'Virtual machine definitions', detail: 'Not available on this server right now.' });
+      const info = inventory[id] || missingItem(id, item);
       const isContainer = info.type === 'container';
+      const isFolder = info.type === 'folder';
+      const detail = info.type === 'vm' && info.sizeBytes
+        ? info.detail + ' ' + U.formatBytes(info.sizeBytes) + ' on disk: the first backup uploads all of it, later ones only what changed.'
+        : (info.detail || '') + (info.keepRunning ? ' · This server looks up names through it, so it is always copied while running.' : '');
       const allPaths = isContainer ? (info.dataPaths || []).concat(info.otherPaths || [], item.paths).filter(function (p, i, a) { return a.indexOf(p) === i; }) : [];
       const details = isContainer ? el('details', { class: 'lb-folders' },
         el('summary', { text: U.plural(item.paths.length, 'folder') + ' selected' }),
@@ -336,10 +401,15 @@
         el('label', { class: 'lb-item-main' },
           el('input', { type: 'checkbox', checked: item.enabled, 'aria-label': 'Back up ' + info.name, onchange: function (e) { item.enabled = e.target.checked; onChange(); } }),
           el('span', { class: 'lb-item-text' },
-            el('strong', {}, info.name, isContainer && info.running ? el('span', { class: 'lb-running', text: 'running' }) : null),
-            el('span', { class: 'lb-help', text: info.detail || '' }))),
+            el('strong', {}, info.name, info.running ? el('span', { class: 'lb-running', text: 'running' }) : null),
+            el('span', { class: 'lb-help', text: detail }))),
         isContainer ? el('div', { class: 'lb-item-side' },
           select(item, 'mode', [['stop', 'Stop while copying (safest)'], ['live', 'Keep running']], onChange)) : null,
+        isFolder ? el('div', { class: 'lb-item-side' },
+          el('button', { type: 'button', class: 'lb-link lb-bad', 'aria-label': 'Remove ' + info.name + ' from the list', onclick: function () {
+            delete items[id];
+            render();
+          } }, 'Remove')) : null,
         details);
     });
     const counter = el('p', { class: 'lb-help' });
@@ -352,7 +422,7 @@
       return function () {
         Object.keys(items).forEach(function (id) {
           // "Select all" means everything that can be backed up: not removed containers, not ones with no folders.
-          items[id].enabled = value && !!inventory[id] && (items[id].paths.length > 0 || id.indexOf('container:') !== 0);
+          items[id].enabled = value && (!!inventory[id] || id.indexOf('folder:') === 0) && (items[id].paths.length > 0 || id.indexOf('container:') !== 0);
         });
         render();
       };
@@ -364,7 +434,31 @@
       el('div', { class: 'lb-row' }, counter, el('span', { class: 'lb-spacer' }),
         el('button', { type: 'button', class: 'lb-link', onclick: all(true) }, 'Select all'),
         el('button', { type: 'button', class: 'lb-link', onclick: all(false) }, 'Select none')),
-      el('div', { class: 'lb-items' }, rows));
+      el('div', { class: 'lb-items' }, rows),
+      // A plain button: it must stay enabled while the dialog is open, so focus can return to it.
+      el('div', { class: 'lb-row' }, el('button', { type: 'button', class: 'lb-btn lb-btn-secondary', onclick: async function () {
+        const path = await folderDialog();
+        if (!path) return;
+        const taken = Object.keys(items).filter(function (id) { return id.indexOf('folder:') === 0 && items[id].paths[0] === path; });
+        if (taken.length > 0) {
+          toast('That folder is already in the list.', 'error');
+          return;
+        }
+        const added = U.folderItem(path, Object.keys(items));
+        items[added.id] = added.item;
+        render();
+      } }, '+ Add a folder'),
+      el('span', { class: 'lb-help', text: 'Back up any other folder on this server, such as documents or the backups another program writes.' })));
+  }
+
+  /** How to show a saved item that this server does not list. */
+  function missingItem(id, item) {
+    if (id.indexOf('folder:') === 0) return { id: id, type: 'folder', name: item.name || item.paths[0], detail: 'Folder ' + item.paths[0] };
+    if (id.indexOf('container:') === 0) {
+      return { id: id, type: 'container', name: id.replace('container:', ''), detail: 'This container no longer exists.', dataPaths: item.paths, otherPaths: [] };
+    }
+    if (id.indexOf('vm:') === 0) return { id: id, type: 'vm', name: id.replace('vm:', ''), detail: 'This virtual machine no longer exists.' };
+    return { id: id, type: id, name: id === 'flash' ? 'Unraid settings (flash drive)' : 'Virtual machine definitions', detail: 'Not available on this server right now.' };
   }
 
   function scheduleForm(schedule) {
@@ -376,7 +470,7 @@
       el('div', { class: 'lb-grid' },
         field('How often', select(schedule, 'frequency', [['daily', 'Every day'], ['weekly', 'Once a week']], sync)),
         weekday,
-        field('Time', input(schedule, 'time', { type: 'time' }), 'Pick a quiet hour: containers are stopped briefly while they are copied.')));
+        field('Time', input(schedule, 'time', { type: 'time' }), 'Pick a quiet hour: containers are stopped briefly while they are copied. Virtual machines keep running.')));
   }
 
   // ---------- setup wizard ----------
@@ -412,7 +506,7 @@
           text: 'This destination already holds Lifeboat backups. To keep using them you must enter the same encryption password as before; a different one will be refused. To rebuild a server from them, go back and choose Restore.' }) : null];
     } else if (w.step === 1) {
       body = [el('h3', { text: 'What should be backed up?' }),
-        el('p', { class: 'lb-help', text: 'Everything that holds your own data is ticked. Media libraries and other large shared folders are left out; you can add them per container.' }),
+        el('p', { class: 'lb-help', text: 'Everything that holds your own data is ticked. Media libraries and other large shared folders are left out; you can add them per container. Virtual machine disks are large, so each machine is off until you tick it.' }),
         selectionList(w.items)];
     } else if (w.step === 2) {
       body = [el('h3', { text: 'When should backups run?' }), scheduleForm(w.schedule)];
@@ -482,7 +576,7 @@
         el('span', { class: 'lb-spacer' }),
         el('button', { type: 'button', class: 'lb-link', onclick: function () { S.showLog = !S.showLog; updateJobViews(); } }, S.showLog ? 'Hide details' : 'Show details'),
         running ? button('Cancel', async function () {
-          if (await confirmDialog('Cancel this ' + job.type + '?', el('p', { text: 'It stops after the current step. Containers that were stopped are started again.' }), 'Cancel it', true)) {
+          if (await confirmDialog('Cancel this ' + job.type + '?', el('p', { text: 'It stops after the current step. Containers that were stopped are started again, and virtual machine snapshots are merged back.' }), 'Cancel it', true)) {
             await api('cancel');
             toast('Cancelling…');
           }
@@ -605,9 +699,7 @@
     const syncFlash = function () { flashOptions.style.display = r.selected.flash ? '' : 'none'; };
     syncFlash();
     const items = r.detail.items.map(function (item) {
-      const note = item.type === 'container'
-        ? (item.presentHere ? 'Its data is replaced with the backed-up copy.' : (item.hasTemplate ? 'Not on this server: it will be recreated from its template.' : 'Not on this server and no template was saved: only its data is restored.'))
-        : (item.type === 'flash' ? 'Choose which settings to bring back.' : 'Machines that already exist are left untouched.');
+      const note = restoreNote(item);
       return el('div', { class: 'lb-item' }, check(r.selected, item.id, item.name, note, syncFlash), item.id === 'flash' ? flashOptions : null);
     });
     const all = function (value) {
@@ -618,7 +710,7 @@
       if (chosen.length === 0) throw new Error('Tick at least one item to restore.');
       const list = el('ul', {}, chosen.map(function (i) { return el('li', { text: i.name }); }));
       const ok = await confirmDialog('Restore ' + U.plural(chosen.length, 'item') + '?', [
-        el('p', { text: 'Backup from ' + when(r.runs.find(function (x) { return x.snapshot === r.snapshot; }).time) + '. Running containers in this list are stopped, their data is replaced, and they are started again.' }),
+        el('p', { text: 'Backup from ' + when(r.runs.find(function (x) { return x.snapshot === r.snapshot; }).time) + '. Running containers and virtual machines in this list are stopped, their data is replaced, and they are started again.' }),
         list,
         el('p', { class: 'lb-help', text: r.keepPrevious ? 'The current data is kept next to the restored copy.' : 'The current data of these items is deleted.' })],
       'Restore', true);
@@ -642,6 +734,21 @@
       el('div', { class: 'lb-actions' }, go));
   }
 
+  /** What restoring one item will do, in a sentence. */
+  function restoreNote(item) {
+    if (item.type === 'container') {
+      if (item.presentHere) return 'Its data is replaced with the backed-up copy.';
+      return item.hasTemplate ? 'Not on this server: it will be recreated from its template.' : 'Not on this server and no template was saved: only its data is restored.';
+    }
+    if (item.type === 'vm') {
+      if (item.presentHere) return 'The machine is shut down, its disks are replaced with the backed-up copy, and it is started again.';
+      return item.hasTemplate ? 'Not on this server: its disks are restored and the machine is registered again.' : 'Not on this server: only its disks are restored.';
+    }
+    if (item.type === 'folder') return (item.presentHere ? 'The folder is replaced with the backed-up copy: ' : 'The folder is created again: ') + (item.paths[0] || '');
+    if (item.type === 'flash') return 'Choose which settings to bring back.';
+    return 'Machines that already exist are left untouched.';
+  }
+
   function viewRestoreTab() {
     const dests = S.boot.config.destinations;
     if (!S.restore || S.restore.disaster) {
@@ -655,7 +762,7 @@
       render();
     } }, dests.map(function (d) { return el('option', { value: d.id, selected: d.id === r.source.destinationId }, d.name); }))) : null;
     return card('Restore from a backup', [
-      el('p', { text: 'Bring back one container, your Unraid settings, or everything, from any backup that is still kept.' }), which, restorePanel(r)]);
+      el('p', { text: 'Bring back one container, a virtual machine, a folder, your Unraid settings, or everything, from any backup that is still kept.' }), which, restorePanel(r)]);
   }
 
   function viewDisaster() {

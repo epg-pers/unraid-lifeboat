@@ -49,7 +49,7 @@ final class App
         $this->destinations = new Destinations($this->paths, $this->providers, $engineRunner, $quickTimeout);
         $this->history = new History($this->paths);
         $this->schedule = new Schedule($this->paths, $this->runner);
-        $this->inventory = new Inventory($this->paths, $this->containers);
+        $this->inventory = new Inventory($this->paths, $this->containers, $this->vms);
         $this->maintenance = new Maintenance($this->paths, $this->destinations, $this->history, $this->notifier);
     }
 

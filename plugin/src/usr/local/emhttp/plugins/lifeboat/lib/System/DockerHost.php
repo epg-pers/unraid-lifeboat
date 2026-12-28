@@ -49,7 +49,8 @@ final class DockerHost implements ContainerHost
             $network = (string) ($c['HostConfig']['NetworkMode'] ?? '');
             $ip = '';
             foreach ((array) ($c['NetworkSettings']['Networks'] ?? []) as $net) {
-                $ip = (string) ($net['IPAddress'] ?? '');
+                // A stopped container has no live address, only the fixed one it was given.
+                $ip = (string) (($net['IPAddress'] ?? '') ?: ($net['IPAMConfig']['IPv4Address'] ?? ''));
                 break;
             }
             $out[] = [

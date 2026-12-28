@@ -144,6 +144,10 @@
 .lb-overlay { position: fixed; inset: 0; z-index: 10000; display: flex; align-items: center; justify-content: center; background: rgba(0, 0, 0, 0.55); padding: 16px; }
 .lb-dialog { width: 100%; max-width: 480px; max-height: 85vh; overflow: auto; border-radius: 14px; padding: 22px; background: #1f2328; color: #f1f3f5; box-shadow: 0 20px 60px rgba(0, 0, 0, 0.5); }
 .lb-dialog ul { margin: 0 0 10px; padding-left: 20px; }
+.lb-browse-path { font-family: ui-monospace, Menlo, Consolas, monospace; font-size: 13px; word-break: break-all; }
+.lb-browse { display: flex; flex-direction: column; gap: 2px; max-height: 40vh; min-height: 120px; overflow: auto; margin: 0 0 10px; padding: 4px; border: 1px solid rgba(255, 255, 255, 0.15); border-radius: 10px; }
+.lb-overlay .lb-browse-row { display: block; width: 100%; padding: 8px 10px; border: 0; border-radius: 6px; background: none; color: inherit; font: inherit; text-align: left; cursor: pointer; }
+.lb-overlay .lb-browse-row:hover, .lb-overlay .lb-browse-row:focus-visible { background: rgba(255, 255, 255, 0.1); outline: none; }
 .lb-toasts { position: fixed; right: 20px; bottom: 20px; z-index: 10001; display: grid; gap: 8px; max-width: 380px; }
 .lb-toast { padding: 12px 16px; border-radius: 10px; background: #1f2328; color: #f1f3f5; box-shadow: 0 8px 24px rgba(0, 0, 0, 0.35); border-left: 4px solid #868e96; }
 .lb-toast-good { border-left-color: var(--lb-good); }

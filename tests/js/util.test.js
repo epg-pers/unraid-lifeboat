@@ -110,3 +110,19 @@ test('slug avoids ids already in use', () => {
   assert.equal(U.slug('Cloudflare R2', ['cloudflare-r2']), 'cloudflare-r2-2');
   assert.equal(U.slug('***', []), 'destination');
 });
+
+test('an extra folder is never shown as gone, and gets an id of its own', () => {
+  const merged = U.mergeItems({ 'folder:docs': { enabled: true, name: 'docs', paths: ['/mnt/user/docs'] }, 'vm:old': { enabled: true } }, []);
+  assert.equal(merged['folder:docs'].gone, false);
+  assert.equal(merged['vm:old'].gone, true);
+
+  const first = U.folderItem('/mnt/user/My Documents/', []);
+  assert.deepEqual(first, { id: 'folder:my-documents', item: { enabled: true, mode: 'live', name: 'My Documents', paths: ['/mnt/user/My Documents'], excludes: [] } });
+  assert.equal(U.folderItem('/mnt/disk2/My Documents', ['folder:my-documents', 'flash']).id, 'folder:my-documents-2');
+  assert.match(U.folderItem('/mnt/user/日本語', []).id, /^folder:[a-z0-9-]{1,40}$/);
+});
+
+test('a container this server uses for DNS defaults to staying up', () => {
+  const items = U.defaultItems([{ id: 'container:adguard', type: 'container', available: true, recommended: true, keepRunning: true, dataPaths: ['/mnt/user/appdata/adguard'] }]);
+  assert.equal(items['container:adguard'].mode, 'live');
+});

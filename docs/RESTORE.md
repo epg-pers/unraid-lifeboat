@@ -11,7 +11,8 @@ You need your recovery kit: the storage details and the encryption password.
 7. Press **Restore everything selected**.
 
 Lifeboat then restores, in order: Docker networks, the chosen Unraid settings, each container's
-data and the container itself, virtual machine definitions, and its own settings.
+data and the container itself, extra folders, virtual machine definitions, virtual machine disks,
+and its own settings.
 
 Steps 1 to 3 cannot be automated: Lifeboat cannot run before Unraid has an array.
 
@@ -30,5 +31,9 @@ Disk assignments are never restored. Assign drives by hand.
 
 ## Afterwards
 
-Restart the array, or reboot, for restored settings to take effect. Virtual disks are not part of
-the backup: virtual machines are registered again but need their disks.
+Restart the array, or reboot, for restored settings to take effect.
+
+A virtual machine whose disks were backed up comes back whole: its disks are written to their
+original paths, it is registered, and it is started if it was running when the backup was made.
+Its disk or pool must exist first, under the same name as before. A machine that was only backed
+up as a definition is registered again but needs its disks.

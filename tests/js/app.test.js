@@ -421,3 +421,84 @@ test('the confirmation dialog keeps the keyboard inside and gives focus back', a
   assert.equal(doc.querySelector('.lb-dialog'), null);
   app.close();
 });
+
+test('a virtual machine shows its size, and a folder can be added and removed', async () => {
+  const boot = configured();
+  boot.items.push({ id: 'vm:HA-OS', type: 'vm', name: 'HA-OS', detail: 'Virtual machine with one virtual disk. Copied while it keeps running.', available: true, running: true, recommended: false, sizeBytes: 44600000000 });
+  let saved = null;
+  const tree = {
+    '': { path: '/mnt', parent: null, selectable: false, folders: ['user'] },
+    '/mnt/user': { path: '/mnt/user', parent: '/mnt', selectable: false, folders: ['<b>docs'] },
+    '/mnt/user/<b>docs': { path: '/mnt/user/<b>docs', parent: '/mnt/user', selectable: true, folders: [] },
+  };
+  const app = await start({
+    bootstrap: () => boot,
+    stats: () => ({ bytes: 0, snapshots: 0, monthlyUsd: 0 }),
+    browse: (p) => { if (!tree[p.path]) throw new Error('That folder cannot be opened.'); return tree[p.path]; },
+    saveConfig: (p) => { saved = p.config; return { config: Object.assign({}, boot.config, { items: p.config.items }), nextBackup: null }; },
+  });
+  await app.click('Settings');
+  assert.match(app.text(), /HA-OS.*running.*44\.6 GB on disk/);
+
+  await app.click('+ Add a folder');
+  const dialog = () => app.window.document.querySelector('.lb-dialog');
+  const choose = () => Array.from(dialog().querySelectorAll('button')).find((b) => b.textContent === 'Back up this folder');
+  assert.equal(choose().disabled, true, 'the top of the shares cannot be chosen');
+  await app.click('user');
+  assert.equal(choose().disabled, true, 'a whole pool cannot be chosen');
+  await app.click('<b>docs');
+  assert.equal(dialog().querySelector('b'), null, 'folder names are shown as text');
+  assert.equal(choose().disabled, false);
+  choose().click();
+  await app.settle();
+  assert.equal(dialog(), null);
+  assert.match(app.text(), /Folder \/mnt\/user\/<b>docs/);
+
+  await app.click('Save changes');
+  const folderIds = Object.keys(saved.items).filter((id) => id.indexOf('folder:') === 0);
+  assert.equal(folderIds.length, 1);
+  assert.deepEqual(saved.items[folderIds[0]], { enabled: true, mode: 'live', name: '<b>docs', paths: ['/mnt/user/<b>docs'], excludes: [] });
+  assert.equal(saved.items['vm:HA-OS'].enabled, false, 'a machine is only backed up once it is ticked');
+
+  await app.click('Settings');
+  await app.click('Remove');
+  await app.click('Save changes');
+  assert.deepEqual(Object.keys(saved.items).filter((id) => id.indexOf('folder:') === 0), []);
+  app.close();
+});
+
+test('the folder chooser can be cancelled and reports a folder it cannot open', async () => {
+  const app = await start({
+    bootstrap: () => configured(),
+    stats: () => ({ bytes: 0, snapshots: 0, monthlyUsd: 0 }),
+    browse: (p) => { if (p.path) throw new Error('That folder cannot be opened.'); return { path: '/mnt', parent: null, selectable: false, folders: ['gone'] }; },
+  });
+  await app.click('Settings');
+  Array.from(app.window.document.querySelectorAll('button')).find((b) => b.textContent === '+ Add a folder').focus();
+  await app.click('+ Add a folder');
+  await app.click('gone');
+  assert.match(app.window.document.querySelector('.lb-dialog').textContent, /cannot be opened/);
+  await app.click('Cancel');
+  assert.equal(app.window.document.querySelector('.lb-dialog'), null);
+  assert.doesNotMatch(app.text(), /Folder \/mnt/);
+  assert.equal(app.window.document.activeElement.textContent, '+ Add a folder', 'the keyboard goes back to where it was');
+  app.close();
+});
+
+test('restore explains what happens to a machine and a folder', async () => {
+  const app = await start({
+    bootstrap: () => configured(),
+    stats: () => ({ bytes: 0, snapshots: 0, monthlyUsd: 0 }),
+    runs: () => ({ runs: [{ snapshot: 'abcdef1234', time: 1800000000 }] }),
+    run: () => ({ created: '', hostname: 'tower', unraidVersion: '7.2.2', items: [
+      { id: 'vm:HA-OS', type: 'vm', name: 'HA-OS', paths: ['/mnt/disk1/domains/ha/d.qcow2'], presentHere: true, hasTemplate: true },
+      { id: 'vm:lost', type: 'vm', name: 'lost', paths: [], presentHere: false, hasTemplate: true },
+      { id: 'folder:docs', type: 'folder', name: 'docs', paths: ['/mnt/user/docs'], presentHere: false, hasTemplate: false }] }),
+  });
+  await app.click('Restore');
+  await app.settle();
+  assert.match(app.text(), /shut down, its disks are replaced/);
+  assert.match(app.text(), /its disks are restored and the machine is registered again/);
+  assert.match(app.text(), /The folder is created again: \/mnt\/user\/docs/);
+  app.close();
+});

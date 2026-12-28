@@ -5,15 +5,17 @@ declare(strict_types=1);
 namespace Lifeboat;
 
 use Lifeboat\System\ContainerHost;
+use Lifeboat\System\VmHost;
 use Throwable;
 
 /**
- * Remembers what a job has changed and not yet put back: containers it stopped
- * and data it moved aside. If the job is killed, the next run reads the journal
- * and undoes those changes.
+ * Remembers what a job has changed and not yet put back: containers it stopped,
+ * data it moved aside and virtual machines running on a temporary snapshot.
+ * If the job is killed, the next run reads the journal and undoes those changes.
  *
  * The journal lives in memory-backed storage on purpose. After a reboot Unraid
- * starts containers itself, and a path moved aside is found by its name.
+ * starts containers itself, a path moved aside is found by its name, and a
+ * snapshot left in use is merged by the next backup of that machine.
  */
 final class Journal
 {
@@ -38,27 +40,66 @@ final class Journal
     /**
      * Records a restore in progress. Call again as more is moved or created.
      *
+     * @param string               $key     a container name, or an item id such as "vm:name" or "folder:id"
      * @param array<string,string> $moved   original path => where it was moved to
      * @param list<string>         $created paths that did not exist before the restore
      */
-    public function restoring(string $container, bool $wasRunning, array $moved, array $created): void
+    public function restoring(string $key, bool $wasRunning, array $moved, array $created): void
     {
         $data = $this->read();
-        $data['restores'][$container] = ['wasRunning' => $wasRunning, 'moved' => $moved, 'created' => $created];
+        $data['restores'][$key] = ['wasRunning' => $wasRunning, 'moved' => $moved, 'created' => $created];
         $this->write($data);
     }
 
-    public function restored(string $container): void
+    public function restored(string $key): void
     {
         $data = $this->read();
-        unset($data['restores'][$container]);
+        unset($data['restores'][$key]);
         $this->write($data);
+    }
+
+    /**
+     * Records that a virtual machine is about to run on temporary snapshot files.
+     *
+     * @param array<string,array{overlay:string,base:string}> $disks by disk target
+     */
+    public function vmFrozen(string $vm, array $disks): void
+    {
+        $data = $this->read();
+        $data['vms'][$vm] = $disks;
+        $this->write($data);
+    }
+
+    public function vmThawed(string $vm): void
+    {
+        $data = $this->read();
+        unset($data['vms'][$vm], $data['tries']['vm:' . $vm]);
+        $this->write($data);
+    }
+
+    /**
+     * Counts another failed attempt to merge a machine's snapshot.
+     */
+    public function vmRetried(string $vm): int
+    {
+        $data = $this->read();
+        $data['tries']['vm:' . $vm] = (int) ($data['tries']['vm:' . $vm] ?? 0) + 1;
+        $this->write($data);
+        return $data['tries']['vm:' . $vm];
+    }
+
+    /**
+     * @return array<string,array<string,array{overlay:string,base:string}>>
+     */
+    public function frozenVms(): array
+    {
+        return $this->read()['vms'];
     }
 
     public function isEmpty(): bool
     {
         $data = $this->read();
-        return $data['stopped'] === [] && $data['restores'] === [];
+        return $data['stopped'] === [] && $data['restores'] === [] && $data['vms'] === [];
     }
 
     /** How many passes keep trying before giving up on a container that will not start. */
@@ -73,11 +114,12 @@ final class Journal
      *
      * @return list<string> one line per outcome worth telling the user about
      */
-    public function recover(ContainerHost $containers): array
+    public function recover(ContainerHost $containers, ?VmHost $vms = null): array
     {
         $data = $this->read();
         $report = [];
         foreach ($data['restores'] as $name => $entry) {
+            $name = (string) $name;
             $moved = (array) $entry['moved'];
             $reachable = true;
             foreach (array_keys($moved) as $path) {
@@ -87,12 +129,23 @@ final class Journal
                 continue; // the disk is not mounted: try again later rather than claim success
             }
             $failures = self::rollback($moved, array_values((array) $entry['created']));
+            $label = (string) preg_replace('/^(vm|folder):/', '', $name);
             $report[] = $failures === []
-                ? "The restore of $name was interrupted; its previous data was put back."
-                : "The restore of $name was interrupted and could not be fully undone: " . implode(' ', $failures);
+                ? "The restore of $label was interrupted; its previous data was put back."
+                : "The restore of $label was interrupted and could not be fully undone: " . implode(' ', $failures);
             unset($data['restores'][$name]);
-            if (!empty($entry['wasRunning'])) {
+            if (empty($entry['wasRunning'])) {
+                continue;
+            }
+            if (!str_starts_with($name, 'vm:')) {
                 $data['stopped'][$name] = $data['stopped'][$name] ?? time();
+                continue;
+            }
+            try {
+                $vms?->start($label);
+                $report[] = "The virtual machine $label was started again.";
+            } catch (Throwable $e) {
+                $report[] = "The virtual machine $label could not be started again: " . $e->getMessage();
             }
         }
         $tries = (array) ($data['tries'] ?? []);
@@ -143,20 +196,21 @@ final class Journal
     }
 
     /**
-     * @return array{stopped:array<string,int>,restores:array<string,array<string,mixed>>,tries:array<string,int>}
+     * @return array{stopped:array<string,int>,restores:array<string,array<string,mixed>>,tries:array<string,int>,vms:array<string,array<string,array{overlay:string,base:string}>>}
      */
     private function read(): array
     {
         $data = Files::readJson($this->file()) ?? [];
-        return ['stopped' => (array) ($data['stopped'] ?? []), 'restores' => (array) ($data['restores'] ?? []), 'tries' => (array) ($data['tries'] ?? [])];
+        return ['stopped' => (array) ($data['stopped'] ?? []), 'restores' => (array) ($data['restores'] ?? []),
+            'tries' => (array) ($data['tries'] ?? []), 'vms' => (array) ($data['vms'] ?? [])];
     }
 
     /**
-     * @param array{stopped:array<string,int>,restores:array<string,array<string,mixed>>,tries?:array<string,int>} $data
+     * @param array{stopped:array<string,int>,restores:array<string,array<string,mixed>>,tries?:array<string,int>,vms:array<string,mixed>} $data
      */
     private function write(array $data): void
     {
-        if ($data['stopped'] === [] && $data['restores'] === []) {
+        if ($data['stopped'] === [] && $data['restores'] === [] && $data['vms'] === []) {
             @unlink($this->file());
             return;
         }

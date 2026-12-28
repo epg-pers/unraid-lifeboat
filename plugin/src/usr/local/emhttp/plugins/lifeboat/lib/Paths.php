@@ -20,6 +20,8 @@ final class Paths
         public readonly string $pluginDir = '/usr/local/emhttp/plugins/lifeboat',
         public readonly string $scratchDir = '/tmp/lifeboat',
         public readonly string $autostartFile = '/var/lib/docker/unraid-autostart',
+        public readonly string $mountRoot = '/mnt',
+        public readonly string $resolvConf = '/etc/resolv.conf',
     ) {
     }
 
