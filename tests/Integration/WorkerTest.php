@@ -45,6 +45,22 @@ final class WorkerTest extends TestCase
         self::assertFileDoesNotExist($this->env->paths->cancelFile());
     }
 
+    public function testInstallingPutsTheScheduleBackFromTheSavedSettings(): void
+    {
+        self::assertSame(Worker::EXIT_OK, (new Worker($this->env->app))->main(['schedule']));
+        self::assertFileDoesNotExist($this->env->paths->cronFile(), 'nothing is scheduled before Lifeboat is set up');
+
+        $this->env->config(['flash' => ['enabled' => true]]);
+        @unlink($this->env->paths->cronFile()); // what removing the plugin does
+        self::assertSame(Worker::EXIT_OK, (new Worker($this->env->app))->main(['schedule']));
+        self::assertStringContainsString('backup --trigger schedule', (string) file_get_contents($this->env->paths->cronFile()));
+
+        file_put_contents($this->env->paths->configFile(), '{damaged');
+        unlink($this->env->paths->cronFile());
+        self::assertSame(Worker::EXIT_OK, (new Worker($this->env->app))->main(['schedule']));
+        self::assertFileDoesNotExist($this->env->paths->cronFile(), 'damaged settings are never acted on');
+    }
+
     public function testASecondJobIsRefusedAndItsRequestIsDestroyed(): void
     {
         Files::ensureDir($this->env->paths->stateDir);

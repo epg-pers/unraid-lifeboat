@@ -4,6 +4,13 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/). Ver
 
 ## [Unreleased]
 
+## [2026.12.28b]
+
+### Fixed
+
+- Removing and reinstalling the plugin lost the backup schedule until the settings were next saved,
+  while the dashboard still showed a next backup time. Installing now re-creates it.
+
 ## [2026.12.28a]
 
 ### Added

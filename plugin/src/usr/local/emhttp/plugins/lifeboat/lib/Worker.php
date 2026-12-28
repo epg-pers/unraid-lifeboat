@@ -30,8 +30,15 @@ final class Worker
             $this->app->maintenance->watchdog($this->app->config->load(), time());
             return self::EXIT_OK;
         }
+        if ($command === 'schedule') {
+            // Run when the plugin is installed: removing it deletes the schedule, and the saved settings still ask for one.
+            if ($this->app->config->exists() && !$this->app->config->unreadable()) {
+                $this->app->schedule->apply($this->app->config->load());
+            }
+            return self::EXIT_OK;
+        }
         if (!in_array($command, ['backup', 'restore', 'recover'], true)) {
-            fwrite(STDERR, "Usage: lifeboat-worker backup|restore|recover|watchdog [--trigger manual|schedule] [--request FILE]\n");
+            fwrite(STDERR, "Usage: lifeboat-worker backup|restore|recover|watchdog|schedule [--trigger manual|schedule] [--request FILE]\n");
             return self::EXIT_FAILED;
         }
 
