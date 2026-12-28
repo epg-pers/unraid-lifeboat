@@ -40,6 +40,7 @@ do a test restore before you rely on it. What has and has not been tested is lis
 - Checks backup integrity every week and test-restores one item every month.
 - Raises an Unraid notification when a backup fails, or when there has been no good backup for
   three days.
+- Takes a folder you no longer want out of the backups already made, and frees the space.
 - Charts how much storage the backups take over time, and lists what each item weighs and how
   much new data it adds.
 
@@ -77,6 +78,11 @@ A four-step wizard: where backups go, what to back up, when, and the encryption 
 Containers, virtual machines and extra folders are one list. Each container shows its folders and
 whether its image is saved. Open a container to see how big each folder is before deciding to
 include it; a large share is measured in the background and its size appears when ready.
+
+Unticking a folder only stops future backups from including it. Once the change is saved, a folder
+that is still in earlier backups gets a **Remove from existing backups** button. It asks first,
+because it cannot be undone, then takes that folder out of every backup and frees the space. The
+rest of the container's folders, and everything else, stay as they were.
 
 ![Settings: destinations, the list of things to back up, schedule, retention, alerts](docs/images/choose.png)
 

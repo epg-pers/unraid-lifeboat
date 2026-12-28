@@ -115,6 +115,40 @@
     setTimeout(round, 0);
   }
 
+  /** What a job is called: [as a title, while it runs, its progress bar]. */
+  function jobWords(type) {
+    if (type === 'restore') return ['Restore', 'Restoring', 'Restore progress'];
+    if (type === 'purge') return ['Removal from backups', 'Removing from backups', 'Removal progress'];
+    return ['Backup', 'Backing up', 'Backup progress'];
+  }
+
+  /**
+   * Offered for a folder that is no longer backed up but is still in backups made earlier.
+   */
+  function purgeLink(itemId, name, path) {
+    const saved = (S.boot.config.items || {})[itemId];
+    const stored = (S.boot.history || []).some(function (run) {
+      return run.type === 'backup' && (run.items || []).some(function (i) { return i.id === itemId && (i.paths || []).indexOf(path) !== -1; });
+    });
+    if (!S.boot.config.setupComplete || !saved || saved.paths.indexOf(path) !== -1 || !stored) return null;
+    const busy = S.boot.job && S.boot.job.status === 'running';
+    return el('p', { class: 'lb-purge' },
+      el('span', { class: 'lb-help', text: 'Still in backups made earlier. ' }),
+      button('Remove from existing backups', async function () {
+        const ok = await confirmDialog('Remove this folder from existing backups?', [
+          el('p', {}, el('strong', { text: path })),
+          el('p', { text: 'Every backup made so far loses its copy of this folder, and the space it takes is freed. This cannot be undone.' }),
+          el('p', { class: 'lb-help', text: 'The other folders of ' + name + ' and everything else in your backups stay as they are.' })],
+        'Remove from backups', true);
+        if (!ok) return;
+        await api('purgeFolder', { itemId: itemId, path: path });
+        S.boot.job = { type: 'purge', status: 'running', step: 'Starting', percent: 0, started: now(), log: [], itemIndex: 0, itemCount: 0, bytesDone: 0, bytesTotal: 0 };
+        S.tab = 'dashboard';
+        startPolling();
+        render();
+      }, 'secondary', { disabled: busy }));
+  }
+
   function day(unix) {
     return new Date(unix * 1000).toLocaleDateString(undefined, { day: 'numeric', month: 'short', year: 'numeric' });
   }
@@ -420,7 +454,7 @@
   function jobChip() {
     const job = S.boot.job;
     if (!job || job.status !== 'running') return el('span', { id: 'lb-job-chip' });
-    return el('span', { id: 'lb-job-chip', class: 'lb-chip' }, (job.type === 'restore' ? 'Restoring' : 'Backing up') + '… ' + Math.round(job.percent) + '%');
+    return el('span', { id: 'lb-job-chip', class: 'lb-chip' }, jobWords(job.type)[1] + '… ' + Math.round(job.percent) + '%');
   }
 
   function viewMain() {
@@ -527,7 +561,7 @@
             onChange();
           });
           row.querySelector('span > span').appendChild(sizeTag(path));
-          return row;
+          return [row, purgeLink(id, info.name, path)];
         })) : null;
       // Measured when the list is opened, not for every container on the page.
       if (details && allPaths.length > 0) {
@@ -703,11 +737,11 @@
     if (!job) return null;
     const running = job.status === 'running';
     if (!running && now() - (job.finished || 0) > 600) return null;
-    const title = (job.type === 'restore' ? 'Restore' : 'Backup') + (running ? ' in progress' : ' ' + ({ success: 'finished', warning: 'finished with problems', failed: 'failed', cancelled: 'cancelled' }[job.status] || job.status));
+    const title = jobWords(job.type)[0] + (running ? ' in progress' : ' ' + ({ success: 'finished', warning: 'finished with problems', failed: 'failed', cancelled: 'cancelled' }[job.status] || job.status));
     const bytes = job.bytesTotal > 0 ? U.formatBytes(job.bytesDone) + ' of ' + U.formatBytes(job.bytesTotal) : '';
     return card(title, [
       el('p', { class: 'lb-job-step', text: job.step }),
-      running ? el('div', { class: 'lb-bar', role: 'progressbar', 'aria-label': job.type === 'restore' ? 'Restore progress' : 'Backup progress', 'aria-valuemin': '0', 'aria-valuemax': '100', 'aria-valuenow': String(Math.round(job.percent)) },
+      running ? el('div', { class: 'lb-bar', role: 'progressbar', 'aria-label': jobWords(job.type)[2], 'aria-valuemin': '0', 'aria-valuemax': '100', 'aria-valuenow': String(Math.round(job.percent)) },
         el('div', { class: 'lb-bar-fill', style: 'width:' + Math.max(2, Math.min(100, job.percent)) + '%' })) : null,
       el('div', { class: 'lb-row' },
         el('span', { class: 'lb-help', text: [job.itemCount ? 'Item ' + job.itemIndex + ' of ' + job.itemCount : '', bytes, 'Running for ' + U.formatDuration((job.finished || now()) - job.started)].filter(Boolean).join(' · ') }),
@@ -766,7 +800,7 @@
       el('div', { class: 'lb-history' }, boot.history.map(function (run) {
         const problems = (run.items || []).filter(function (i) { return i.status !== 'success' || i.message; });
         return el('details', { class: 'lb-run' },
-          el('summary', {}, pill(run.status), el('span', { class: 'lb-run-what', text: (run.type === 'restore' ? 'Restore' : 'Backup') + (run.trigger === 'schedule' ? ' (scheduled)' : '') }),
+          el('summary', {}, pill(run.status), el('span', { class: 'lb-run-what', text: jobWords(run.type)[0] + (run.trigger === 'schedule' ? ' (scheduled)' : '') }),
             el('span', { class: 'lb-run-when', text: when(run.started) }), el('span', { class: 'lb-run-msg', text: run.message || '' })),
           el('div', { class: 'lb-run-body' },
             el('p', { class: 'lb-help', text: 'Took ' + U.formatDuration((run.finished || run.started) - run.started) + (run.bytesAdded ? ' · ' + U.formatBytes(run.bytesAdded) + ' uploaded' : '') + ' · ' + U.plural((run.items || []).length, 'item') }),

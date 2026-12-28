@@ -123,11 +123,58 @@ final class Restic
      *
      * @return array{snapshot:string,bytesAdded:int,bytesTotal:int,files:int,partial:bool,errors:list<string>}
      */
-    public function backupDocument(string $runId, string $itemId, string $filename, string $content): array
+    public function backupDocument(string $runId, string $itemId, string $filename, string $content, ?string $time = null): array
     {
         $args = ['backup', '--json', '--host', self::HOST, '--tag', self::TAG, '--tag', self::itemTag($itemId), '--tag', self::runTag($runId),
             '--stdin', '--stdin-filename', $filename];
+        if ($time !== null) {
+            // A document that replaces an older one keeps its date, so the backup stays where it was in the list.
+            array_push($args, '--time', (new \DateTimeImmutable($time))->setTimezone(new \DateTimeZone(date_default_timezone_get()))->format('Y-m-d H:i:s'));
+        }
         return $this->runBackup($args, $content, null);
+    }
+
+    /**
+     * Writes a copy of a snapshot that leaves one folder out. The original stays until it is forgotten.
+     *
+     * @return string the id of the copy, or '' when the snapshot does not hold the folder
+     */
+    public function rewriteWithout(string $snapshot, string $folder): string
+    {
+        // The engine reads this as a pattern, so characters with a meaning in patterns are taken literally.
+        $result = $this->must($this->exec(['rewrite', '--exclude', addcslashes($folder, '\\*?['), '--', $snapshot], null, null, $this->quickTimeout * 30));
+        if (preg_match('/saved new snapshot ([0-9a-f]{8,64})/', $result->stdout . $result->stderr, $match) !== 1) {
+            return '';
+        }
+        foreach ($this->snapshots() as $snap) {
+            if (str_starts_with($snap['id'], $match[1])) {
+                return $snap['id'];
+            }
+        }
+        throw new ResticException('the rewritten copy could not be found');
+    }
+
+    /**
+     * @param list<string> $snapshots
+     */
+    public function forgetSnapshots(array $snapshots): void
+    {
+        if ($snapshots !== []) {
+            $this->must($this->exec(array_merge(['forget', '--'], $snapshots), null, null, $this->quickTimeout * 5));
+        }
+    }
+
+    /** Deletes stored data that no snapshot uses any more. */
+    public function prune(): void
+    {
+        $this->must($this->exec(['prune']));
+    }
+
+    /** How many bytes a restore of this snapshot would write. */
+    public function restoreSize(string $snapshot): int
+    {
+        $result = $this->must($this->exec(['stats', '--mode', 'restore-size', '--json', '--', $snapshot], null, null, $this->quickTimeout * 5));
+        return (int) (((array) json_decode($result->stdout, true))['total_size'] ?? 0);
     }
 
     /**

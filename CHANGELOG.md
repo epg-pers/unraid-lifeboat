@@ -4,6 +4,14 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/). Ver
 
 ## [Unreleased]
 
+## [2026.12.28i]
+
+### Added
+
+- **Remove from existing backups.** A folder of a container that is no longer selected, but is
+  still in earlier backups, can be taken out of all of them from the settings. The space is
+  freed, the rest of each backup is untouched, and it is safe to interrupt and run again.
+
 ## [2026.12.28h]
 
 ### Fixed

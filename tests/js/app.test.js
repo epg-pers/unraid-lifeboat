@@ -736,3 +736,49 @@ test('redrawing the list while sizes are being fetched does not start a second r
   assert.match(app.text(), /docs · 1\.0 GB/);
   app.close();
 });
+
+test('a folder that is no longer backed up can be removed from existing backups, after a warning', async () => {
+  const boot = configured();
+  const plex = boot.items.find((i) => i.id === 'container:plex');
+  plex.dataPaths = ['/mnt/user/appdata/plex', '/mnt/user/appdata/plex-media'];
+  plex.otherPaths = ['/mnt/user/media'];
+  boot.config.items['container:plex'] = { enabled: true, mode: 'stop', paths: ['/mnt/user/appdata/plex'], excludes: [], image: 'auto' };
+  boot.history = [{ id: 'r1', type: 'backup', trigger: 'schedule', status: 'success', message: 'ok', started: 1, finished: 2,
+    items: [{ id: 'container:plex', name: 'plex', status: 'success', message: '', paths: ['/mnt/user/appdata/plex', '/mnt/user/appdata/plex-media'] }] }];
+  const sent = [];
+  const app = await start({
+    bootstrap: () => boot,
+    stats: () => ({ bytes: 0, snapshots: 0, monthlyUsd: 0 }),
+    checkUpdate: () => ({ update: {} }),
+    folderSizes: () => ({ sizes: {} }),
+    job: () => ({ job: { type: 'purge', status: 'running', step: 'Removing it from backup 1 of 1 in Cloudflare R2', percent: 0, started: 1, log: [], itemIndex: 1, itemCount: 1, bytesDone: 0, bytesTotal: 0 } }),
+    purgeFolder: (p) => { sent.push(p); return { started: true }; },
+  });
+  await app.click('Settings');
+  const offers = () => Array.from(app.window.document.querySelectorAll('.lb-purge'));
+  assert.equal(offers().length, 1, 'offered only for the folder that is unticked and was backed up: not the ticked one, not one never backed up');
+  assert.match(offers()[0].previousSibling.textContent, /plex-media/);
+
+  await app.click('Remove from existing backups');
+  const dialog = app.window.document.querySelector('.lb-dialog');
+  assert.match(dialog.textContent, /\/mnt\/user\/appdata\/plex-media/);
+  assert.match(dialog.textContent, /cannot be undone/);
+  await app.click('Cancel');
+  assert.deepEqual(sent, [], 'cancelling removes nothing');
+
+  await app.click('Remove from existing backups');
+  await app.click('Remove from backups');
+  assert.deepEqual(sent, [{ itemId: 'container:plex', path: '/mnt/user/appdata/plex-media' }]);
+  assert.match(app.text(), /Removal from backups in progress/, 'the dashboard shows the job');
+  assert.match(app.text(), /Removing from backups…/);
+  app.close();
+});
+
+test('history names a removal for what it was', async () => {
+  const boot = configured();
+  boot.history = [{ id: 'p1', type: 'purge', trigger: 'manual', status: 'success', message: '/mnt/user/appdata/plex-media was removed from 3 backups.', started: 1799000000, finished: 1799000100, items: [] }];
+  const app = await start({ bootstrap: () => boot, stats: () => ({ bytes: 0, snapshots: 0, monthlyUsd: 0 }), checkUpdate: () => ({ update: {} }) });
+  assert.match(app.text(), /Removal from backups/);
+  assert.match(app.text(), /was removed from 3 backups/);
+  app.close();
+});

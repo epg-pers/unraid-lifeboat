@@ -150,6 +150,32 @@ from the destination's total size, which is cached for an hour.
 There is no per-item share of the stored total, because deduplicated data does not belong to one
 item.
 
+## Removing a folder from existing backups
+
+Unticking a folder stops future backups from including it; the copies in earlier backups stay
+until those backups age out, which can be months. The settings offer to remove such a folder
+from every backup made so far. It is a job like a backup or a restore: it holds the job lock,
+shows progress, can be cancelled, and is recorded in the history.
+
+For each backup whose index lists the folder for that item:
+
+1. The backup engine writes a copy of the item's snapshot without the folder (`restic rewrite`).
+   Nothing is uploaded: the copy points at data already stored.
+2. A new index is saved that points at the copy and no longer lists the folder. It carries the
+   date of the one it replaces, and is read back and compared before anything is deleted.
+3. The old snapshot and the old index are forgotten.
+
+When all backups are done, the data nothing points at any more is deleted (`prune`), and this
+server's own history is brought in line.
+
+The order makes an interruption harmless. Stopped after step 1 or 2, the backup is still
+restorable through its old index; running the removal again finds the newer index and clears
+away the old one. A backup in which the folder is the only one saved for the item is left alone.
+The request is refused while the folder is still ticked, since the next backup would add it back.
+
+Only folders of containers can be removed this way. Whole items leave the backups through the
+normal retention.
+
 ## Folder sizes
 
 The list of things to back up shows how big each folder is, so a large one can be left out.

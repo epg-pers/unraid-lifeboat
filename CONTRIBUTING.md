@@ -21,6 +21,9 @@
   install steps, `DESIGN.md`, `RESTORE.md`, `TESTING.md`, `SECURITY.md`, `THIRD-PARTY.md`. If the
   interface changed, redraw the pictures with `dev/screenshots/render.sh`. The update goes in the
   same pull request, not a later one.
+- **Nothing merges on a red or unfinished check.** `main` requires every CI job to pass, for
+  administrators too. After each push, look at the result before doing anything else; a failure
+  is the next thing to fix, not something to come back to.
 - **Comments say why,** not what. No commented-out code.
 - **User-facing text** is plain English, says what happened and what to do next, and never blames.
 
