@@ -15,6 +15,10 @@ your virtual machines, your chosen folders and your Unraid settings come back.
 - Backs up any other folder you add, such as documents or the backups another program writes.
 - Stops each container while it is copied (or leaves it running, per container) and always starts
   it again. The container this server uses for DNS is never stopped.
+- Saves a container's image when it exists only on the server (built or loaded there), and any
+  other image you tick. A container made without an Unraid template has its settings saved too,
+  so it can be created again.
+- Offers a new version in the web UI and installs it with one button.
 - Restores one container, one virtual machine, one folder, chosen settings, or everything, from
   any backup still kept. A container or machine that no longer exists is created again.
 - Runs on a schedule, removes old backups by a retention policy, checks backup integrity weekly and

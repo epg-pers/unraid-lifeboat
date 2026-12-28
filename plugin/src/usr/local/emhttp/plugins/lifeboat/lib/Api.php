@@ -44,6 +44,8 @@ final class Api
             'stats' => $this->stats((string) ($payload['destinationId'] ?? ''), !empty($payload['refresh'])),
             'recoveryKit' => $this->recoveryKit(),
             'browse' => $this->browse((string) ($payload['path'] ?? '')),
+            'checkUpdate' => ['update' => $this->app->updater->check(!empty($payload['force']), time())],
+            'update' => $this->update(),
             default => throw new InvalidArgumentException('Unknown request.'),
         };
     }
@@ -71,6 +73,7 @@ final class Api
             'flashCategories' => RestoreJob::FLASH_CATEGORIES,
             'hostname' => (string) gethostname(),
             'minPasswordLength' => Config::MIN_PASSWORD_LENGTH,
+            'update' => $this->app->updater->known(),
         ];
     }
 
@@ -185,6 +188,8 @@ final class Api
                 'image' => $item['container']['image'] ?? '',
                 'presentHere' => $item['type'] === 'folder' ? is_dir((string) ($item['paths'][0] ?? '')) : isset($live[$item['id']]),
                 'hasTemplate' => ($item['container']['templateXml'] ?? '') !== '' || ($item['vm']['xml'] ?? '') !== '',
+                'hasSettings' => is_array($item['container']['spec'] ?? null),
+                'hasImage' => ($item['imageSnapshot'] ?? '') !== '',
             ];
         }
         return ['created' => $manifest['created'] ?? '', 'hostname' => $manifest['hostname'] ?? '',
@@ -253,6 +258,31 @@ final class Api
             Files::writeJson($cacheFile, $result);
         }
         return $result;
+    }
+
+    /**
+     * Installs the published version through Unraid's plugin manager.
+     *
+     * @return array<string,mixed>
+     */
+    private function update(): array
+    {
+        $command = $this->app->updater->command();
+        Files::ensureDir($this->app->paths->stateDir);
+        $lock = fopen($this->app->paths->lockFile(), 'c');
+        if ($lock === false || !flock($lock, LOCK_EX | LOCK_NB)) {
+            throw new RuntimeException('A backup or restore is running. Update once it has finished.');
+        }
+        flock($lock, LOCK_UN);
+        fclose($lock);
+        if ($this->launcher !== null) {
+            ($this->launcher)($command);
+            return ['started' => true];
+        }
+        // Detached: the update replaces the code answering this very request.
+        Files::ensureDir($this->app->paths->logDir);
+        exec('setsid ' . implode(' ', array_map('escapeshellarg', $command)) . ' >' . escapeshellarg($this->app->paths->logDir . '/update.log') . ' 2>&1 &');
+        return ['started' => true];
     }
 
     /**

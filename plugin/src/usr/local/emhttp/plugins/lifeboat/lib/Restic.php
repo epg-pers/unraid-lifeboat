@@ -40,6 +40,9 @@ final class Restic
         return preg_match('#^[a-z0-9]+:https?://([^/:]+)#i', $this->repository, $m) === 1 ? $m[1] : '';
     }
 
+    /** The longest one image may take to save or load. */
+    private const STREAM_TIMEOUT = 6 * 3600;
+
     public const MISSING = 'missing';
     public const READY = 'ready';
     public const WRONG_PASSWORD = 'wrong-password';
@@ -128,11 +131,62 @@ final class Restic
     }
 
     /**
+     * Stores whatever a command writes to its output as one file, without holding it in memory or on disk.
+     *
+     * @param list<string>                              $command
+     * @param (callable(array<string,mixed>):void)|null $onProgress
+     * @return array{snapshot:string,bytesAdded:int,bytesTotal:int,files:int,partial:bool,errors:list<string>}
+     */
+    public function backupOutput(string $runId, string $itemId, string $filename, array $command, ?callable $onProgress = null): array
+    {
+        $args = ['backup', '--json', '--host', self::HOST, '--tag', self::TAG, '--tag', self::itemTag($itemId), '--tag', self::runTag($runId)];
+        if ($this->uploadKbps > 0) {
+            $args[] = '--limit-upload';
+            $args[] = (string) $this->uploadKbps;
+        }
+        array_push($args, '--stdin-from-command', '--stdin-filename', $filename, '--', ...$command);
+        $result = $this->runBackup($args, null, $onProgress, self::STREAM_TIMEOUT);
+        if ($result['partial']) {
+            // Half a stream is not a file.
+            throw new ResticException('the command stopped before its output was complete');
+        }
+        return $result;
+    }
+
+    /**
+     * Hands one stored file to a command's input, without holding it in memory or on disk.
+     *
+     * @param list<string> $command
+     */
+    public function pipe(string $snapshot, string $file, array $command, int $timeout = self::STREAM_TIMEOUT): void
+    {
+        Files::ensureDir($this->cacheDir);
+        $argv = [$this->binary, '--repo', $this->repository, '--cache-dir', $this->cacheDir];
+        foreach ($this->options as $option) {
+            $argv[] = '-o';
+            $argv[] = $option;
+        }
+        array_push($argv, 'dump', '--', $snapshot, $file);
+        $quote = static fn (array $words): string => implode(' ', array_map('escapeshellarg', $words));
+        // pipefail: a download that breaks off must not look like a complete file to the reader.
+        // The shell leads its own process group (setsid), so that being told to stop, it can stop both
+        // programs; each also has its own time limit, because killing the shell alone would leave them running.
+        // --foreground keeps the time limit in the shell's group; without it, it would not hear the shell stop it.
+        $script = 'set -o pipefail; '
+            . 'T="timeout"; timeout --foreground 1 true 2>/dev/null && T="timeout --foreground"; '
+            . 'trap \'trap - TERM INT; kill -s TERM -- -$$ 2>/dev/null; exit 143\' TERM INT; '
+            . "{ \$T $timeout " . $quote($argv) . " | \$T $timeout " . $quote($command) . '; } & wait $!';
+        // Unraid has bash; a smaller system's own shell understands pipefail too.
+        $shell = is_executable('/bin/bash') ? '/bin/bash' : '/bin/sh';
+        $this->must($this->runner->run(['setsid', $shell, '-c', $script], $this->env + ['RESTIC_PASSWORD' => $this->password], null, null, $timeout + 60));
+    }
+
+    /**
      * @param list<string> $args
      * @param (callable(array<string,mixed>):void)|null $onProgress
      * @return array{snapshot:string,bytesAdded:int,bytesTotal:int,files:int,partial:bool,errors:list<string>}
      */
-    private function runBackup(array $args, ?string $stdin, ?callable $onProgress): array
+    private function runBackup(array $args, ?string $stdin, ?callable $onProgress, int $timeout = 0): array
     {
         $summary = null;
         $errors = [];
@@ -153,7 +207,7 @@ final class Restic
                     'bytesTotal' => (int) ($msg['total_bytes'] ?? 0),
                 ]);
             }
-        });
+        }, $timeout);
         // Depending on the version, per-file errors arrive on either stream.
         foreach (explode("\n", $result->stderr) as $line) {
             $msg = $line !== '' && $line[0] === '{' ? json_decode($line, true) : null;
