@@ -15,6 +15,9 @@
 
 <CHANGES>
 ### &version;
+- Fixed: reinstalling the plugin now puts the backup schedule back.
+
+### 2026.12.28a
 - Virtual machine disks can be backed up while the machine keeps running, and restored.
 - Any other folder inside a share can be added to the backup.
 - Fixed: a backup no longer stops the container that provides the server's DNS.
@@ -56,6 +59,8 @@ chmod 700 /var/lib/lifeboat
 # Remove packages and engine downloads left by older versions.
 find &flash; -maxdepth 1 -name '&name;-*.txz' ! -name '&package;' -delete
 find &flash; -maxdepth 1 -name 'restic_*.bz2' ! -name 'restic_&resticVersion;_linux_amd64.bz2' -delete
+# Put the backup schedule back from the saved settings: removing the plugin deletes it.
+/usr/local/emhttp/plugins/&name;/bin/lifeboat-worker schedule || true
 /usr/local/sbin/update_cron
 echo ""
 echo "Lifeboat &version; is installed. Open Settings, then Lifeboat."
