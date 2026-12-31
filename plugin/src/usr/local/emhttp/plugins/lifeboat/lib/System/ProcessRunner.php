@@ -46,11 +46,11 @@ final class ProcessRunner implements Runner
         return array_filter($env, static fn (string $name): bool => preg_match($request, $name) !== 1, ARRAY_FILTER_USE_KEY);
     }
 
-    public function run(array $argv, array $env = [], ?string $stdin = null, ?callable $onLine = null, int $timeout = 0): ProcResult
+    public function run(array $argv, array $env = [], ?string $stdin = null, ?callable $onLine = null, int $timeout = 0, ?string $cwd = null, ?callable $onChunk = null): ProcResult
     {
         $spec = [0 => ['pipe', 'r'], 1 => ['pipe', 'w'], 2 => ['pipe', 'w']];
         $fullEnv = array_merge(self::ownEnvironment(getenv()), $env);
-        $proc = proc_open($argv, $spec, $pipes, null, $fullEnv);
+        $proc = proc_open($argv, $spec, $pipes, $cwd, $fullEnv);
         if (!is_resource($proc)) {
             throw new RuntimeException('Could not start ' . $argv[0]);
         }
@@ -93,6 +93,8 @@ final class ProcessRunner implements Runner
                 }
                 if (!$isOut) {
                     $err = substr($err . $chunk, -self::MAX_STDERR);
+                } elseif ($onChunk !== null) {
+                    $onChunk($chunk);
                 } elseif ($onLine === null) {
                     $out .= $chunk;
                 } else {

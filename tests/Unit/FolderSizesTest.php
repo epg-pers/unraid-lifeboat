@@ -41,7 +41,7 @@ final class FolderSizesTest extends TestCase
             {
             }
 
-            public function run(array $argv, array $env = [], ?string $stdin = null, ?callable $onLine = null, int $timeout = 0): ProcResult
+            public function run(array $argv, array $env = [], ?string $stdin = null, ?callable $onLine = null, int $timeout = 0, ?string $cwd = null, ?callable $onChunk = null): ProcResult
             {
                 $this->ran[] = $argv;
                 return $this->answers[(string) end($argv)] ?? new ProcResult(1, '', 'no such folder');

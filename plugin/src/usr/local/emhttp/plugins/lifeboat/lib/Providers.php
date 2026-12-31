@@ -147,6 +147,30 @@ final class Providers
     }
 
     /**
+     * Where an ordinary file beside the backups lives: a path for a folder, or an address and a key for online storage.
+     *
+     * @param array<string,mixed> $settings
+     * @return array{path:string,url:string,bucketUrl:string,region:string,user:string}
+     */
+    public function fileTarget(string $id, array $settings, string $filename): array
+    {
+        $repo = $this->repository($id, $settings);
+        if (!str_starts_with($repo['repository'], 's3:')) {
+            return ['path' => rtrim($repo['repository'], '/') . '/' . $filename, 'url' => '', 'bucketUrl' => '', 'region' => '', 'user' => ''];
+        }
+        $settings = $this->validate($id, $settings);
+        $endpoint = rtrim($this->fill((string) $this->get($id)['endpoint'], $settings), '/');
+        $folder = trim($settings['bucket'] . '/' . ($settings['prefix'] ?? ''), '/');
+        return [
+            'path' => '',
+            'bucketUrl' => $endpoint . '/' . rawurlencode($settings['bucket']),
+            'url' => $endpoint . '/' . implode('/', array_map('rawurlencode', explode('/', $folder . '/' . $filename))),
+            'region' => $settings['region'] ?? '',
+            'user' => $settings['access_key_id'] . ':' . $settings['secret_access_key'],
+        ];
+    }
+
+    /**
      * @param array<string,string> $settings
      */
     private function fill(string $template, array $settings): string

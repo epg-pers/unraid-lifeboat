@@ -33,6 +33,7 @@ final class App
     public readonly Inventory $inventory;
     public readonly Maintenance $maintenance;
     public readonly Updater $updater;
+    public readonly RestoreNotes $notes;
 
     /**
      * @param bool $cancellable true in the background worker, where pressing Cancel must stop the
@@ -50,6 +51,7 @@ final class App
         $this->vms = $vms ?? new LibvirtHost($this->runner);
         $this->notifier = $notifier ?? new UnraidNotifier($this->runner);
         $this->destinations = new Destinations($this->paths, $this->providers, $engineRunner, $quickTimeout);
+        $this->notes = new RestoreNotes($this->paths, $this->providers, $this->runner);
         $this->history = new History($this->paths);
         $this->usage = new Usage($this->paths);
         $this->folderSizes = new FolderSizes($this->paths, $this->runner);

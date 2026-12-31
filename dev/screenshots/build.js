@@ -27,6 +27,7 @@ const container = (name, image, extra) => Object.assign({
 }, extra);
 const inventory = [
   { id: 'flash', type: 'flash', name: 'Unraid settings (flash drive)', detail: 'Shares, users, network, plugins, Docker templates and your licence key.', available: true, recommended: true },
+  { id: 'flash-zip', type: 'flash-zip', name: 'Whole flash drive (ZIP)', detail: 'Everything on the USB stick, including Unraid itself, to make a replacement stick from. About 1 GB the first time, then only what changed.', available: true, recommended: true },
   { id: 'vms', type: 'vms', name: 'Virtual machine definitions', detail: 'The settings of each virtual machine. To include a machine\'s disks, tick the machine itself.', available: true, recommended: true },
   container('adguard', 'adguard/adguardhome:latest', { keepRunning: true, imageSize: 71000000 }),
   container('jellyfin', 'lscr.io/linuxserver/jellyfin:latest', { otherPaths: ['/mnt/user/media'], imageSize: 893000000 }),
@@ -93,6 +94,7 @@ function boot(overrides) {
 
 const restoreItems = [
   { id: 'flash', type: 'flash', name: 'Unraid settings', paths: [], presentHere: true, hasTemplate: false },
+  { id: 'flash-zip', type: 'flash-zip', name: 'Whole flash drive (ZIP)', paths: [], presentHere: true, hasTemplate: false },
   { id: 'container:jellyfin', type: 'container', name: 'jellyfin', paths: ['/mnt/user/appdata/jellyfin'], presentHere: true, hasTemplate: true },
   { id: 'container:nextcloud', type: 'container', name: 'nextcloud', paths: ['/mnt/user/appdata/nextcloud'], presentHere: false, hasTemplate: true },
   { id: 'container:printer-cam', type: 'container', name: 'printer-cam', paths: ['/mnt/user/appdata/printer-cam'], presentHere: false, hasTemplate: false, hasSettings: true, hasImage: true },

@@ -3,5 +3,6 @@ parameters:
   paths:
     - plugin/src/usr/local/emhttp/plugins/lifeboat/lib
     - plugin/src/usr/local/emhttp/plugins/lifeboat/api.php
+    - plugin/src/usr/local/emhttp/plugins/lifeboat/download.php
     - tests
   treatPhpDocTypesAsCertain: false

@@ -432,10 +432,38 @@ final class Api
             foreach ($def['fields'] as $field) {
                 $fields[] = ['label' => $field['label'], 'value' => (string) ($dest['settings'][$field['key']] ?? '')];
             }
-            $destinations[] = ['name' => $dest['name'], 'provider' => $def['name'], 'fields' => $fields];
+            $destinations[] = ['name' => $dest['name'], 'provider' => $def['name'], 'fields' => $fields, 'notes' => $this->app->notes->text($dest)];
         }
         return ['hostname' => (string) gethostname(), 'created' => time(), 'password' => $config['password'],
             'destinations' => $destinations, 'version' => $this->app->paths->version()];
+    }
+
+    /**
+     * Finds the flash drive ZIP in one backup, ready to be sent to the browser.
+     *
+     * @param array<string,mixed> $payload
+     * @return array{filename:string,bytes:int,send:\Closure(callable(string):void):void}
+     */
+    public function flashZip(array $payload): array
+    {
+        [$destination, $password] = $this->resolveDestination($payload, true);
+        $restic = $this->app->destinations->restic($destination, $password);
+        $manifest = Manifest::parse($restic->dump(self::snapshotId($payload), '/' . Manifest::FILENAME), $this->app->paths->mountRoot);
+        foreach ($manifest['items'] as $item) {
+            if ($item['type'] !== FlashZip::ITEM_ID) {
+                continue;
+            }
+            $snapshot = (string) $item['snapshot'];
+            // Named as Unraid names its own. Each part comes from storage, so only plain characters are kept.
+            $plain = static fn (mixed $text, string $default): string => trim((string) preg_replace('/[^A-Za-z0-9.]+/', '_', (string) $text), '_.') ?: $default;
+            return [
+                'filename' => strtolower($plain($manifest['hostname'] ?? '', 'tower')) . '-v' . $plain($manifest['unraidVersion'] ?? '', 'unknown')
+                    . '-flash-backup-' . date('Ymd-Hi', strtotime((string) ($manifest['created'] ?? '')) ?: time()) . '.zip',
+                'bytes' => $restic->restoreSize($snapshot),
+                'send' => static fn (callable $onChunk) => $restic->stream($snapshot, '/' . FlashZip::FILENAME, $onChunk),
+            ];
+        }
+        throw new InvalidArgumentException('This backup does not hold a copy of the whole flash drive.');
     }
 
     /**

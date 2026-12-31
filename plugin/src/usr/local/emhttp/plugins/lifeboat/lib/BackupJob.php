@@ -38,6 +38,7 @@ final class BackupJob
         callable $cancelled,
         ?VmHost $vms = null,
         ?callable $resolves = null,
+        private readonly ?RestoreNotes $notes = null,
     ) {
         $this->resolves = $resolves ?? static function (array $hosts): bool {
             foreach ($hosts as $host) {
@@ -146,6 +147,7 @@ final class BackupJob
                 $json = json_encode($forDest, JSON_PRETTY_PRINT | JSON_UNESCAPED_SLASHES | JSON_THROW_ON_ERROR);
                 $saved = $client->backupDocument($runId, Manifest::ITEM_ID, Manifest::FILENAME, $json);
                 $run['destinations'][$id]['manifest'] = $saved['snapshot'];
+                $this->saveNotes($config, $id);
             } catch (Throwable $e) {
                 $run['destinations'][$id]['status'] = 'failed';
                 $run['destinations'][$id]['message'] = 'Could not save the backup index: ' . $e->getMessage();
@@ -197,6 +199,9 @@ final class BackupJob
                 $todo[] = ['id' => 'flash', 'name' => 'Unraid settings', 'paths' => [$this->paths->flashConfig], 'excludes' => $item['excludes'],
                     'container' => null, 'mode' => 'live',
                     'manifest' => ['id' => 'flash', 'type' => 'flash', 'name' => 'Unraid settings', 'paths' => [$this->paths->flashConfig]]];
+            } elseif ($itemId === FlashZip::ITEM_ID) {
+                $todo[] = ['id' => $itemId, 'name' => 'Whole flash drive (ZIP)', 'paths' => [], 'excludes' => [], 'container' => null, 'mode' => 'live',
+                    'manifest' => ['id' => $itemId, 'type' => $itemId, 'name' => 'Whole flash drive (ZIP)', 'paths' => []]];
             } elseif ($itemId === 'vms') {
                 $todo[] = ['id' => 'vms', 'name' => 'Virtual machine definitions', 'paths' => [$this->paths->libvirtDir], 'excludes' => $item['excludes'],
                     'container' => null, 'mode' => 'live',
@@ -249,6 +254,9 @@ final class BackupJob
      */
     private function backupItem(array $item, array $config, array $clients, string $runId): array
     {
+        if ($item['id'] === FlashZip::ITEM_ID) {
+            return $this->saveFlashZip($item, $clients, $runId);
+        }
         if (!isset($item['vm'])) {
             return $this->copyItem($item, $config, $clients, $runId);
         }
@@ -297,6 +305,81 @@ final class BackupJob
         }
         $record['message'] = trim(implode(' ', array_unique(array_merge([$record['message']], $warnings, $frozen['info']))));
         return $record;
+    }
+
+    /**
+     * Streams the whole flash drive into each destination as one ZIP.
+     *
+     * @param array<string,mixed>  $item
+     * @param array<string,Restic> $clients
+     * @return array<string,mixed>
+     */
+    private function saveFlashZip(array $item, array $clients, string $runId): array
+    {
+        $record = ['id' => $item['id'], 'name' => $item['name'], 'status' => 'success', 'message' => '', 'snapshots' => [],
+            'bytesAdded' => 0, 'bytesTotal' => 0, 'files' => 0, 'paths' => []];
+        $notes = [];
+        $zip = new FlashZip($this->paths);
+        foreach ($clients as $destId => $client) {
+            if (($this->cancelled)()) {
+                break;
+            }
+            $save = fn (): array => $client->backupOutput($runId, $item['id'], FlashZip::FILENAME, $zip->command(), fn (array $p) => $this->state->progress($p), $zip->folder());
+            try {
+                try {
+                    $saved = $save();
+                } catch (Throwable $e) {
+                    if (!$this->zipWasSpoilt($e)) {
+                        throw $e;
+                    }
+                    $this->state->log("{$item['name']}: {$e->getMessage()} Trying once more.");
+                    $saved = $save();
+                }
+                $record['snapshots'][$destId] = $saved['snapshot'];
+                $record['bytesAdded'] += $saved['bytesAdded'];
+                $record['bytesTotal'] = max($record['bytesTotal'], $saved['bytesTotal']);
+                $record['files'] = 1;
+            } catch (Throwable $e) {
+                $message = $e->getMessage() . ($this->zipWasSpoilt($e) ? ' If this keeps happening, the USB stick may be failing.' : '');
+                $this->state->log("{$item['name']}: $message");
+                $notes[] = $message;
+            }
+        }
+        if ($record['snapshots'] === []) {
+            $record['status'] = 'failed';
+        } elseif (count($record['snapshots']) < count($clients)) {
+            $record['status'] = 'warning';
+        }
+        $record['message'] = implode(' ', array_unique($notes));
+        return $record;
+    }
+
+    /**
+     * Unraid writes to the stick at any time, and a file that vanishes while the ZIP is made spoils it.
+     * That is worth a second try. A problem with the storage, or a cancelled backup, is not.
+     */
+    private function zipWasSpoilt(Throwable $e): bool
+    {
+        return str_starts_with($e->getMessage(), Restic::COMMAND_FAILED) && !($this->cancelled)();
+    }
+
+    /**
+     * Leaves instructions beside the backups. The backup is complete without them, so a failure is only logged.
+     *
+     * @param array<string,mixed> $config
+     */
+    private function saveNotes(array $config, string $destinationId): void
+    {
+        foreach ($config['destinations'] as $dest) {
+            if ($this->notes === null || (string) $dest['id'] !== $destinationId) {
+                continue;
+            }
+            try {
+                $this->notes->save($dest);
+            } catch (Throwable $e) {
+                $this->state->log("The restore instructions could not be saved to {$dest['name']}: {$e->getMessage()}");
+            }
+        }
     }
 
     /**

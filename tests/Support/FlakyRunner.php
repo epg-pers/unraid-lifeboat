@@ -20,7 +20,7 @@ final class FlakyRunner implements Runner
     {
     }
 
-    public function run(array $argv, array $env = [], ?string $stdin = null, ?callable $onLine = null, int $timeout = 0): ProcResult
+    public function run(array $argv, array $env = [], ?string $stdin = null, ?callable $onLine = null, int $timeout = 0, ?string $cwd = null, ?callable $onChunk = null): ProcResult
     {
         if ($this->onRun !== null) {
             ($this->onRun)($argv);
@@ -28,6 +28,6 @@ final class FlakyRunner implements Runner
         if ($this->failOn !== null && in_array($this->failOn, $argv, true)) {
             return new ProcResult(1, '', 'simulated failure');
         }
-        return $this->inner->run($argv, $env, $stdin, $onLine, $timeout);
+        return $this->inner->run($argv, $env, $stdin, $onLine, $timeout, $cwd, $onChunk);
     }
 }

@@ -59,7 +59,7 @@ final class Manifest
             $type = (string) ($item['type'] ?? '');
             $name = (string) ($item['name'] ?? '');
             $snapshot = (string) ($item['snapshot'] ?? '');
-            if (!in_array($type, ['flash', 'vms', 'container', 'vm', 'folder'], true) || preg_match('/^[0-9a-f]{8,64}$/', $snapshot) !== 1) {
+            if (!in_array($type, ['flash', FlashZip::ITEM_ID, 'vms', 'container', 'vm', 'folder'], true) || preg_match('/^[0-9a-f]{8,64}$/', $snapshot) !== 1) {
                 continue;
             }
             $id = match ($type) {
