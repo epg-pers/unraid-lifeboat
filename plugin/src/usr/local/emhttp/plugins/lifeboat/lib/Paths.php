@@ -22,7 +22,14 @@ final class Paths
         public readonly string $autostartFile = '/var/lib/docker/unraid-autostart',
         public readonly string $mountRoot = '/mnt',
         public readonly string $resolvConf = '/etc/resolv.conf',
+        public readonly string $zipBin = '/usr/bin/zip',
     ) {
+    }
+
+    /** The top of the flash drive. */
+    public function flashRoot(): string
+    {
+        return dirname($this->flashConfig);
     }
 
     public function configFile(): string

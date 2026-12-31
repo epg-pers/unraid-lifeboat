@@ -40,6 +40,7 @@ final class TestEnv
             autostartFile: $this->root . '/docker/unraid-autostart',
             mountRoot: $this->root . '/mnt',
             resolvConf: $this->root . '/resolv.conf',
+            zipBin: $this->root . '/zip',
         );
         foreach ([$this->paths->configDir, $this->paths->templatesDir, $this->paths->libvirtDir . '/nvram', $this->root . '/docker', $this->root . '/appdata', $this->root . '/mnt/user/domains'] as $dir) {
             Files::ensureDir($dir, 0755);
@@ -81,6 +82,22 @@ final class TestEnv
         $this->containers->add($name, [$dir], $running);
         file_put_contents($this->paths->templatesDir . "/my-$name.xml", "<Container><Name>$name</Name></Container>");
         return $dir;
+    }
+
+    /**
+     * Puts Unraid's own files on the pretend flash drive, and a stand-in for the zip program that
+     * packs what it is given with tar, so the tests do not depend on zip being installed.
+     */
+    public function flashDrive(): void
+    {
+        $root = $this->paths->flashRoot();
+        foreach (['bzimage' => 'the kernel', 'syslinux/syslinux.cfg' => 'append pci=noaer', 'config/ident.cfg' => 'NAME="tower"',
+            'previous/bzimage' => 'the old kernel', 'prev/bzimage' => 'an older kernel', '.git/config' => 'hidden'] as $relative => $content) {
+            Files::ensureDir(dirname($root . '/' . $relative), 0755);
+            file_put_contents($root . '/' . $relative, $content);
+        }
+        file_put_contents($this->paths->zipBin, "#!/bin/sh\n[ \"$1 $2 $3\" = '-qr - --' ] || exit 9\nshift 3\nexec tar -cf - \"$@\"\n");
+        chmod($this->paths->zipBin, 0755);
     }
 
     /**

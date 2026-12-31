@@ -34,6 +34,7 @@ Each item is one restic snapshot per run, tagged `lifeboat` and `item=<id>`:
 |---|---|
 | `container:<name>` | The folders chosen for that container |
 | `flash` | `/boot/config` |
+| `flash-zip` | Everything on the flash drive, as one ZIP |
 | `vms` | `/etc/libvirt/qemu` (definitions and NVRAM) |
 | `vm:<name>` | That machine's disk image files and its UEFI settings file |
 | `folder:<id>` | One folder chosen by the user, inside a share or pool |
@@ -80,6 +81,35 @@ overlay is merged back into it (`blockcommit`, active, with pivot) and deleted.
   if it was running.
 - Nothing is restored to a path under `/mnt/<disk>` when that disk or pool is not mounted: the
   write would land in memory.
+
+## The whole flash drive
+
+The `flash` item holds the settings, so parts of them can be restored to a running server. The
+`flash-zip` item holds the whole stick as one ZIP, so a new stick can be written from it.
+
+Unraid makes such a ZIP itself (Main, Flash, Flash Backup). Its script is not run: it builds the ZIP
+in memory, folder by folder, copying what it has so far each time. On the live server that took
+about 1.9 GB to make a 1 GB file, too much to do every night beside running machines. Instead the same
+program (`zip`) is given the same files, and its output is streamed straight into the backup as
+`unraid-flash.zip`. Nothing is written to disk or held in memory.
+
+- Like Unraid, it leaves out hidden files at the top of the stick, and `prev` and `previous` (the
+  version of Unraid before this one).
+- The same files give the same bytes, so an unchanged part of the ZIP is not uploaded again.
+- If a file disappears while it is being read, `zip` reports it and the attempt is thrown away and
+  made once more. Half a ZIP is never stored. If it fails again the item fails, and the message
+  names the file.
+- It is only downloaded, never restored onto the running server. The download is sent as it
+  arrives from storage, by `download.php`, which has the same login and token checks as `api.php`.
+
+## Instructions beside the backups
+
+After each run whose index was saved, `HOW-TO-RESTORE.txt` is written next to the repository's own
+files: how to open the backups with plain restic. The backup engine ignores files it does not know.
+It is plain text on purpose, and names the server and the storage address but no password or key.
+For online storage it is sent with `curl`, which signs the request itself; the key is passed through
+standard input. If the settings name no region and the upload is refused, the storage is asked which
+region the bucket is in. A failure is logged and changes nothing else.
 
 ## Containers the backup depends on
 
@@ -267,6 +297,7 @@ only with a figure read from the provider's own pricing page, with the date and 
 
 ## Known limits
 
+- No USB stick has yet been written from the flash drive ZIP and started.
 - Restic keeps the very first run until the retention policy's history is full.
 - The monthly test restore only restores an item smaller than 512 MB, because the scratch space is
   in memory. If every item is larger, a 2% sample of the stored data is read back and verified instead.

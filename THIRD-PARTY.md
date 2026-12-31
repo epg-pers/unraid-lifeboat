@@ -13,7 +13,7 @@ page and the link above are a courtesy and not a requirement. If a future versio
 restic inside the package, its `LICENSE` file must ship with it.
 
 Lifeboat also calls programs that are part of Unraid itself and are not supplied by Lifeboat:
-Docker, libvirt (`virsh`), QEMU (`qemu-img`), PHP and Unraid's plugin manager.
+Docker, libvirt (`virsh`), QEMU (`qemu-img`), PHP, `zip`, `curl` and Unraid's plugin manager.
 
 The web UI uses no libraries, fonts or files from anyone else. The life-ring icon is the one
 Unraid already ships.

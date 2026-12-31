@@ -8,6 +8,7 @@
 
   const CSRF = root.dataset.csrf || '';
   const API = root.dataset.api || '/plugins/lifeboat/api.php';
+  const DOWNLOAD = root.dataset.download || '/plugins/lifeboat/download.php';
   const WEEKDAYS = ['Sunday', 'Monday', 'Tuesday', 'Wednesday', 'Thursday', 'Friday', 'Saturday'];
   const S = { boot: null, tab: 'dashboard', mode: 'main', wizard: null, restore: null, settings: null, stats: {}, statsPending: {}, statsRound: 0, sizes: {}, sizeWanted: {}, sizeLoop: false, sizeRounds: 0, updateAsked: false, updating: '', screen: '', kit: null, showLog: false, polling: null, loadError: '' };
 
@@ -24,6 +25,16 @@
     }
     if (!json.ok) throw new Error(json.error || 'Something went wrong.');
     return json.data;
+  }
+
+  /** Has the browser save a file the server sends. A form, because the file is too big to hold in the page. */
+  function download(payload) {
+    const form = el('form', { method: 'post', action: DOWNLOAD, target: '_blank', style: 'display:none' },
+      el('input', { type: 'hidden', name: 'csrf_token', value: CSRF }),
+      el('input', { type: 'hidden', name: 'payload', value: JSON.stringify(payload) }));
+    document.body.appendChild(form);
+    form.submit();
+    form.remove();
   }
 
   function el(tag, props) {
@@ -630,7 +641,8 @@
       return { id: id, type: 'container', name: id.replace('container:', ''), detail: 'This container no longer exists.', dataPaths: item.paths, otherPaths: [] };
     }
     if (id.indexOf('vm:') === 0) return { id: id, type: 'vm', name: id.replace('vm:', ''), detail: 'This virtual machine no longer exists.' };
-    return { id: id, type: id, name: id === 'flash' ? 'Unraid settings (flash drive)' : 'Virtual machine definitions', detail: 'Not available on this server right now.' };
+    const names = { flash: 'Unraid settings (flash drive)', 'flash-zip': 'Whole flash drive (ZIP)' };
+    return { id: id, type: id, name: names[id] || 'Virtual machine definitions', detail: 'Not available on this server right now.' };
   }
 
   function scheduleForm(schedule) {
@@ -913,8 +925,28 @@
     r.detail = await api('run', Object.assign({ snapshot: snapshot }, r.source));
     r.selected = {};
     r.categories = {};
-    r.detail.items.forEach(function (i) { r.selected[i.id] = r.disaster; });
+    r.detail.items.forEach(function (i) { r.selected[i.id] = r.disaster && restorable(i); });
     Object.keys(S.boot.flashCategories).forEach(function (c) { r.categories[c] = S.boot.flashCategories[c].default; });
+  }
+
+  /** The ZIP is for making a new USB stick. It is downloaded, never put back onto the running server. */
+  function restorable(item) {
+    return item.type !== 'flash-zip';
+  }
+
+  function flashZipRow(r, item) {
+    const time = when(r.runs.find(function (x) { return x.snapshot === r.snapshot; }).time);
+    return el('div', { class: 'lb-item' },
+      el('div', { class: 'lb-item-text' }, el('strong', { text: item.name }),
+        el('span', { class: 'lb-help', text: 'For making a new Unraid USB stick. Restoring does not touch it.' })),
+      el('div', { class: 'lb-item-side' }, button('Download flash backup', async function () {
+        const ok = await confirmDialog('Download the flash backup?', [
+          el('p', { text: 'Backup from ' + time + '. This is the whole USB stick as a ZIP, about 1 GB. Write it to a new stick with Unraid\'s USB tool.' }),
+          el('p', {}, el('strong', { text: 'Have you changed any drives since this backup? ' }), 'The ZIP remembers the old drive layout. After starting from it, do not start the array until every drive is in the right slot: a data drive in a parity slot will be erased.'),
+          el('p', {}, el('strong', { text: 'Keep the file private. ' }), 'It holds your Unraid licence and logins, the keys to your storage and the encryption password of your backups.')],
+        'Download');
+        if (ok) download(Object.assign({ snapshot: r.snapshot }, r.source));
+      }, 'secondary')));
   }
 
   function restorePanel(r) {
@@ -942,11 +974,12 @@
     const syncFlash = function () { flashOptions.style.display = r.selected.flash ? '' : 'none'; };
     syncFlash();
     const items = r.detail.items.map(function (item) {
+      if (!restorable(item)) return flashZipRow(r, item);
       const note = restoreNote(item);
       return el('div', { class: 'lb-item' }, check(r.selected, item.id, item.name, note, syncFlash), item.id === 'flash' ? flashOptions : null);
     });
     const all = function (value) {
-      return function () { r.detail.items.forEach(function (i) { r.selected[i.id] = value; }); render(); };
+      return function () { r.detail.items.forEach(function (i) { r.selected[i.id] = value && restorable(i); }); render(); };
     };
     const go = button(r.disaster ? 'Restore everything selected' : 'Restore selected', async function () {
       const chosen = r.detail.items.filter(function (i) { return r.selected[i.id]; });
@@ -1174,7 +1207,12 @@
       el('ol', {}, ['Install Unraid on a new USB stick, assign your drives and start the array.',
         'Install the Lifeboat plugin and open Settings, then Lifeboat.',
         'Choose "Restore from a backup" and enter the details above.',
-        'Press "Find my backups", then "Restore everything selected".'].map(function (t) { return el('li', { text: t }); })));
+        'Press "Find my backups", then "Restore everything selected".'].map(function (t) { return el('li', { text: t }); })),
+      k.destinations.filter(function (d) { return d.notes; }).map(function (d) {
+        return [el('h3', { text: 'Without Lifeboat: ' + d.name }),
+          el('p', { class: 'lb-help', text: 'After each backup, Lifeboat also saves these beside the backups as HOW-TO-RESTORE.txt.' }),
+          el('pre', { class: 'lb-notes', text: d.notes })];
+      }));
     return el('div', {}, intro, kit);
   }
 

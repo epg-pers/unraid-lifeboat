@@ -29,6 +29,7 @@ final class ItemTypesTest extends TestCase
     {
         return [
             'flash' => ['flash', 'flash'],
+            'whole flash drive' => ['flash-zip', 'flash-zip'],
             'definitions' => ['vms', 'vms'],
             'container' => ['container:plex-2', 'container'],
             'machine' => ['vm:HA-OS', 'vm'],
@@ -51,6 +52,7 @@ final class ItemTypesTest extends TestCase
         return [
             'unknown kind' => ['disk:sda'],
             'flash with a name' => ['flash:x'],
+            'whole flash drive with a name' => ['flash-zip:x'],
             'machine without a name' => ['vm:'],
             'machine with a comma' => ['vm:a,item=flash'],
             'machine with a slash' => ['vm:../x'],
@@ -162,7 +164,7 @@ final class ItemTypesTest extends TestCase
             {
             }
 
-            public function run(array $argv, array $env = [], ?string $stdin = null, ?callable $onLine = null, int $timeout = 0): ProcResult
+            public function run(array $argv, array $env = [], ?string $stdin = null, ?callable $onLine = null, int $timeout = 0, ?string $cwd = null, ?callable $onChunk = null): ProcResult
             {
                 $this->ran[] = $argv;
                 foreach ($this->script as [$needle, $code, $out]) {

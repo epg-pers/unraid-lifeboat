@@ -28,6 +28,8 @@ do a test restore before you rely on it. What has and has not been tested is lis
 - Virtual machine disks while the machine keeps running, using a temporary snapshot that is merged
   back afterwards. Each machine is opt-in, because disks are large.
 - Any other folder you add, such as documents or the backups another program writes.
+- The whole flash drive as a ZIP, the same files as Unraid's own flash backup, to write to a new
+  USB stick if the old one fails.
 - A container's image when it exists only on the server (built or loaded there), and any other
   image you tick. A container made without an Unraid template has its settings saved too.
 
@@ -51,7 +53,10 @@ do a test restore before you rely on it. What has and has not been tested is lis
 - A container or machine that no longer exists is created again. A saved image is loaded if the
   server no longer has it.
 - Keeps the data it replaces beside the restored copy unless you say otherwise.
+- Hands you the flash drive ZIP from any backup, ready for Unraid's USB tool.
 - Produces a printable recovery kit holding everything needed to restore from nothing.
+- Does not tie you to Lifeboat: instructions kept beside the backups explain how to open them on
+  any computer with the free restic program and your encryption password.
 
 **Stays out of the way**
 
@@ -157,7 +162,6 @@ password, so delete it too if you are not coming back. Backups in your storage a
 - Physical disks passed through to a virtual machine are not backed up, only disk image files.
 - Files cannot be left out of an extra folder from the web UI.
 - Providers that need a browser sign-in (Google Drive, OneDrive, Dropbox) are not supported.
-- Folder sizes are not shown when choosing what to back up.
 - It is not listed in Community Applications.
 
 The limits of what has been tested are in [docs/DESIGN.md](docs/DESIGN.md#known-limits).

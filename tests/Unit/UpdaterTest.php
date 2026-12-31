@@ -39,7 +39,7 @@ final class UpdaterTest extends TestCase
             {
             }
 
-            public function run(array $argv, array $env = [], ?string $stdin = null, ?callable $onLine = null, int $timeout = 0): ProcResult
+            public function run(array $argv, array $env = [], ?string $stdin = null, ?callable $onLine = null, int $timeout = 0, ?string $cwd = null, ?callable $onChunk = null): ProcResult
             {
                 $this->ran[] = $argv;
                 if ($argv[1] === 'check') {

@@ -4,6 +4,16 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/). Ver
 
 ## [Unreleased]
 
+### Added
+
+- **The whole flash drive as a ZIP.** Each backup can hold a complete copy of the Unraid USB stick,
+  laid out like Unraid's own flash backup, so a replacement stick can be written from it. On for
+  new setups; tick **Whole flash drive (ZIP)** in the settings to add it to an existing one.
+- **Download flash backup** on the Restore tab saves that ZIP from any backup still kept.
+- **Instructions for restoring without Lifeboat.** `HOW-TO-RESTORE.txt` is written beside the
+  backups after each run, and is part of the recovery kit. It explains how to open the backups on
+  any computer with the free restic program. It holds no password and no key.
+
 ## [2026.12.28i]
 
 ### Added

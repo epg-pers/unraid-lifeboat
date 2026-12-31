@@ -224,6 +224,53 @@ test('restore lists a backup and asks before replacing data', async () => {
   app.close();
 });
 
+test('the flash drive ZIP is downloaded after a warning, and never restored', async () => {
+  let request = null;
+  const app = await start({
+    bootstrap: () => configured(),
+    stats: () => ({ bytes: 0, snapshots: 0, monthlyUsd: 0 }),
+    runs: () => ({ runs: [{ snapshot: 'abcdef1234', time: 1800000000 }] }),
+    run: () => ({ created: '', hostname: 'tower', unraidVersion: '7.2.2', items: [
+      { id: 'flash', type: 'flash', name: 'Unraid settings', paths: [], presentHere: true, hasTemplate: false },
+      { id: 'flash-zip', type: 'flash-zip', name: 'Whole flash drive (ZIP)', paths: [], presentHere: true, hasTemplate: false }] }),
+    restore: (p) => { request = p; return { started: true }; },
+    job: () => ({ job: null }),
+  });
+  const sent = [];
+  app.window.HTMLFormElement.prototype.submit = function () {
+    sent.push({ action: this.action, method: this.method, fields: Object.fromEntries(Array.from(this.elements).map((i) => [i.name, i.value])) });
+  };
+  const dialogButton = (label) => Array.from(app.window.document.querySelectorAll('.lb-dialog button')).find((b) => b.textContent === label);
+  await app.click('Restore');
+  await app.settle();
+
+  await app.click('Download flash backup');
+  const warning = app.window.document.querySelector('.lb-dialog').textContent;
+  assert.match(warning, /changed any drives/);
+  assert.match(warning, /parity slot will be erased/);
+  assert.match(warning, /Keep the file private/);
+  dialogButton('Cancel').click();
+  await app.settle();
+  assert.equal(sent.length, 0, 'nothing is sent until it is confirmed');
+
+  await app.click('Download flash backup');
+  dialogButton('Download').click();
+  await app.settle();
+  assert.equal(sent.length, 1);
+  assert.equal(sent[0].method, 'post');
+  assert.match(sent[0].action, /download\.php$/);
+  assert.equal(sent[0].fields.csrf_token, 'tok');
+  assert.deepEqual(JSON.parse(sent[0].fields.payload), { snapshot: 'abcdef1234', destinationId: 'cloudflare-r2' });
+  assert.equal(app.window.document.querySelector('form'), null, 'the form does not stay on the page');
+
+  await app.click('Select all');
+  await app.click('Restore selected');
+  dialogButton('Restore').click();
+  await app.settle();
+  assert.deepEqual(request.items, ['flash'], 'selecting everything leaves the ZIP out');
+  app.close();
+});
+
 test('disaster restore connects with typed details and selects everything', async () => {
   let request = null;
   const app = await start({
@@ -231,6 +278,7 @@ test('disaster restore connects with typed details and selects everything', asyn
     runs: (p) => { assert.equal(p.password, 'the old password'); assert.equal(p.destination.provider, 'r2'); return { runs: [{ snapshot: 'abcdef1234', time: 1800000000 }] }; },
     run: () => ({ created: '', hostname: 'old-tower', unraidVersion: '7.2.2', items: [
       { id: 'flash', type: 'flash', name: 'Unraid settings', paths: [], presentHere: true, hasTemplate: false },
+      { id: 'flash-zip', type: 'flash-zip', name: 'Whole flash drive (ZIP)', paths: [], presentHere: true, hasTemplate: false },
       { id: 'container:plex', type: 'container', name: 'plex', paths: [], presentHere: false, hasTemplate: true }] }),
     restore: (p) => { request = p; return { started: true }; },
     job: () => ({ job: { type: 'restore', status: 'running', step: 'Restoring plex', percent: 10, started: 1, log: [], itemIndex: 1, itemCount: 2, bytesDone: 0, bytesTotal: 0 } }),
@@ -279,7 +327,7 @@ test('the recovery kit is fetched only on request and shows the password', async
     bootstrap: () => configured(),
     stats: () => ({ bytes: 0, snapshots: 0, monthlyUsd: 0 }),
     recoveryKit: () => ({ hostname: 'tower', created: 1800000000, version: '1', password: 'correct horse battery',
-      destinations: [{ name: 'Cloudflare R2', provider: 'Cloudflare R2', fields: [{ label: 'Bucket name', value: 'b' }] }] }),
+      destinations: [{ name: 'Cloudflare R2', provider: 'Cloudflare R2', fields: [{ label: 'Bucket name', value: 'b' }], notes: 'HOW TO <b>RESTORE</b>' }] }),
   });
   await app.click('Recovery kit');
   assert.ok(!app.calls.some((c) => c.action === 'recoveryKit'));
@@ -287,6 +335,7 @@ test('the recovery kit is fetched only on request and shows the password', async
   await app.click('Show recovery kit');
   assert.match(app.text(), /correct horse battery/);
   assert.match(app.text(), /How to restore everything/);
+  assert.equal(app.root.querySelector('.lb-notes').textContent, 'HOW TO <b>RESTORE</b>');
   app.close();
 });
 

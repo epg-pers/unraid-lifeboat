@@ -28,6 +28,8 @@ Lifeboat runs as root on your server and holds the keys to your backups. This is
 - **Folder sizes are only measured for folders the server itself offers:** those a container
   uses, those already chosen in the settings, and folders inside a share or pool that the folder
   chooser would accept. Any other path sent by the browser is ignored.
+- **The restore instructions kept beside the backups hold no secret.** They are not encrypted, so
+  that they can be read when everything else is lost. They name the server and the storage address.
 - **Nothing read from a backup is trusted.** Container names, folders and snapshot ids in a
   backup's index are validated before a restore uses them.
 - **The backup engine is verified** against its published SHA-256 checksum when installed.
@@ -44,6 +46,9 @@ Lifeboat runs as root on your server and holds the keys to your backups. This is
 - **A compromised server can delete its own backups** if the storage keys allow deletion. For
   protection against that, use a provider's object lock or versioning on the bucket.
 - **The recovery kit is as sensitive as the backups.** Keep it off the server.
+- **A downloaded flash drive ZIP is as sensitive as the recovery kit.** It holds the licence, the
+  logins and Lifeboat's own settings, with the storage keys and the encryption password. Inside the
+  backups it is encrypted like everything else; once downloaded it is not.
 
 ## Reporting a problem
 

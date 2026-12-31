@@ -38,10 +38,23 @@ Run it on the Unraid server itself, from a copy of the repository. It creates a 
 for bit, then proves that a snapshot left by a killed backup or a reboot is merged. It uses its own
 settings and storage under `/tmp`, so the installed Lifeboat and its backups are not touched.
 
+### The whole flash drive
+
+```
+LIFEBOAT_DEST='{"id":"e2e","name":"E2E","provider":"r2","settings":{...}}' php dev/e2e_flash.php
+```
+
+Run it on the Unraid server itself. It backs up the real flash drive twice as a ZIP, checks that the
+second time stores almost nothing, downloads it through `download.php`, and compares it with the
+stick. The stick is only read. It writes about 1 GB to the storage given and removes it again, so
+give it a folder of its own; the empty repository and the instructions file stay behind there.
+
 ## What is not tested automatically
 
 - Freezing a guest's filesystems through the guest agent: the test machine has none.
 
+- Writing a USB stick from the flash drive ZIP and starting a server with it.
+- The restore instructions on Windows. Their commands are run on Linux by the tests.
 - Restoring onto a blank server. The integration tests simulate it; no test wipes a real server.
 - Applying restored network, user and system settings, which need a reboot.
 - Each cloud provider. Only the S3 mapping is unit tested; R2 was exercised by hand.

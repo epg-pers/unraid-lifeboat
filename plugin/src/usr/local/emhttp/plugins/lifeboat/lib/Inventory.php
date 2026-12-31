@@ -31,6 +31,14 @@ final class Inventory
             'recommended' => true,
         ]];
         $items[] = [
+            'id' => FlashZip::ITEM_ID,
+            'type' => FlashZip::ITEM_ID,
+            'name' => 'Whole flash drive (ZIP)',
+            'detail' => 'Everything on the USB stick, including Unraid itself, to make a replacement stick from. About 1 GB the first time, then only what changed.',
+            'available' => FlashZip::available($this->paths),
+            'recommended' => true,
+        ];
+        $items[] = [
             'id' => 'vms',
             'type' => 'vms',
             'name' => 'Virtual machine definitions',

@@ -149,7 +149,7 @@ final class Worker
         if (empty($config['setupComplete'])) {
             throw new \RuntimeException('Lifeboat has not been set up yet.');
         }
-        $job = new BackupJob($this->app->paths, $this->app->destinations, $this->app->containers, $state, fn (): bool => $this->app->cancelled(), $this->app->vms);
+        $job = new BackupJob($this->app->paths, $this->app->destinations, $this->app->containers, $state, fn (): bool => $this->app->cancelled(), $this->app->vms, null, $this->app->notes);
         $run = $job->run($config, $id, $trigger);
 
         $unmerged = array_filter($run['items'], static fn (array $i): bool => !empty($i['snapshotStuck']));

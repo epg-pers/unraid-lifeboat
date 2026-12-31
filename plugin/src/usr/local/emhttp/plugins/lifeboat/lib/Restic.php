@@ -48,6 +48,9 @@ final class Restic
     /** The longest one image may take to save or load. */
     private const STREAM_TIMEOUT = 6 * 3600;
 
+    /** How a message starts when the command supplying the data failed, rather than the storage. */
+    public const COMMAND_FAILED = 'The data could not be read: ';
+
     public const MISSING = 'missing';
     public const READY = 'ready';
     public const WRONG_PASSWORD = 'wrong-password';
@@ -199,9 +202,10 @@ final class Restic
      *
      * @param list<string>                              $command
      * @param (callable(array<string,mixed>):void)|null $onProgress
+     * @param string|null                               $folder where the command runs, when it matters
      * @return array{snapshot:string,bytesAdded:int,bytesTotal:int,files:int,partial:bool,errors:list<string>}
      */
-    public function backupOutput(string $runId, string $itemId, string $filename, array $command, ?callable $onProgress = null): array
+    public function backupOutput(string $runId, string $itemId, string $filename, array $command, ?callable $onProgress = null, ?string $folder = null): array
     {
         $args = ['backup', '--json', '--host', self::HOST, '--tag', self::TAG, '--tag', self::itemTag($itemId), '--tag', self::runTag($runId)];
         if ($this->uploadKbps > 0) {
@@ -209,7 +213,7 @@ final class Restic
             $args[] = (string) $this->uploadKbps;
         }
         array_push($args, '--stdin-from-command', '--stdin-filename', $filename, '--', ...$command);
-        $result = $this->runBackup($args, null, $onProgress, self::STREAM_TIMEOUT);
+        $result = $this->runBackup($args, null, $onProgress, self::STREAM_TIMEOUT, $folder);
         if ($result['partial']) {
             // Half a stream is not a file.
             throw new ResticException('the command stopped before its output was complete');
@@ -246,11 +250,22 @@ final class Restic
     }
 
     /**
+     * Hands over one stored file piece by piece, exactly as it is, without holding it in memory or on disk.
+     *
+     * @param callable(string):void $onChunk
+     */
+    public function stream(string $snapshot, string $file, callable $onChunk): void
+    {
+        // No lock is taken: a browser that goes away would leave one behind, and it would hold up the next clean-up.
+        $this->must($this->exec(['dump', '--no-lock', '--', $snapshot, $file], null, null, 0, null, $onChunk));
+    }
+
+    /**
      * @param list<string> $args
      * @param (callable(array<string,mixed>):void)|null $onProgress
      * @return array{snapshot:string,bytesAdded:int,bytesTotal:int,files:int,partial:bool,errors:list<string>}
      */
-    private function runBackup(array $args, ?string $stdin, ?callable $onProgress, int $timeout = 0): array
+    private function runBackup(array $args, ?string $stdin, ?callable $onProgress, int $timeout = 0, ?string $folder = null): array
     {
         $summary = null;
         $errors = [];
@@ -271,7 +286,7 @@ final class Restic
                     'bytesTotal' => (int) ($msg['total_bytes'] ?? 0),
                 ]);
             }
-        }, $timeout);
+        }, $timeout, $folder);
         // Depending on the version, per-file errors arrive on either stream.
         foreach (explode("\n", $result->stderr) as $line) {
             $msg = $line !== '' && $line[0] === '{' ? json_decode($line, true) : null;
@@ -434,8 +449,9 @@ final class Restic
     /**
      * @param list<string>                $args
      * @param (callable(string):void)|null $onLine
+     * @param (callable(string):void)|null $onChunk
      */
-    private function exec(array $args, ?string $stdin = null, ?callable $onLine = null, int $timeout = 0): ProcResult
+    private function exec(array $args, ?string $stdin = null, ?callable $onLine = null, int $timeout = 0, ?string $cwd = null, ?callable $onChunk = null): ProcResult
     {
         Files::ensureDir($this->cacheDir);
         $argv = [$this->binary, '--repo', $this->repository, '--cache-dir', $this->cacheDir];
@@ -444,7 +460,7 @@ final class Restic
             $argv[] = $option;
         }
         array_push($argv, ...$args);
-        return $this->runner->run($argv, $this->callEnv + $this->env + ['RESTIC_PASSWORD' => $this->password, 'RESTIC_PROGRESS_FPS' => '1'], $stdin, $onLine, $timeout);
+        return $this->runner->run($argv, $this->callEnv + $this->env + ['RESTIC_PASSWORD' => $this->password, 'RESTIC_PROGRESS_FPS' => '1'], $stdin, $onLine, $timeout, $cwd, $onChunk);
     }
 
     private function must(ProcResult $result): ProcResult
@@ -477,6 +493,9 @@ final class Restic
             preg_match('/no such host|dial tcp|connection refused|i\\/o timeout|network is unreachable/i', $text) === 1 => 'Could not reach the storage provider. Check the internet connection and the endpoint.',
             $result->code === 10 => 'No Lifeboat backups were found at this destination.',
             preg_match('/no space left on device/i', $text) === 1 => 'The disk is full.',
+            // What the command itself said names the file at fault; the engine only knows its exit code.
+            str_contains($text, 'command failed: ') => self::COMMAND_FAILED
+                . (preg_match_all('/^subprocess .+?: (.*\S)/m', $text, $m) > 0 ? end($m[1]) : 'the command stopped early') . '.',
             $errors !== [] => $errors[0],
             $last !== '' => $last,
             default => 'The backup engine stopped with code ' . $result->code . '.',

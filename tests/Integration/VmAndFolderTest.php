@@ -536,7 +536,7 @@ final class VmAndFolderTest extends TestCase
         self::assertSame('success', $run['status'], $run['message']);
         self::assertSame([], $this->env->containers->calls, 'stopping it would take the internet away from the backup');
         self::assertStringContainsString('DNS', $run['items'][0]['message']);
-        self::assertTrue($this->env->app->inventory->items()['items'][2]['keepRunning']);
+        self::assertTrue(array_column($this->env->app->inventory->items()['items'], null, 'id')['container:adguard']['keepRunning']);
     }
 
     public function testAContainerTheBackupNeedsIsStartedAgainStraightAway(): void

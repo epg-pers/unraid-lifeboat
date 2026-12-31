@@ -271,7 +271,7 @@ final class Config
     {
         [$type, $rest] = array_pad(explode(':', $itemId, 2), 2, null);
         $ok = match ($type) {
-            'flash', 'vms' => $rest === null,
+            'flash', FlashZip::ITEM_ID, 'vms' => $rest === null,
             'container' => $rest !== null && preg_match(self::CONTAINER_NAME, $rest) === 1,
             'vm' => $rest !== null && preg_match(self::VM_NAME, $rest) === 1,
             'folder' => $rest !== null && preg_match(self::FOLDER_ID, $rest) === 1,
