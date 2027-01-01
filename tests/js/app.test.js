@@ -540,7 +540,7 @@ test('restore explains what happens to a machine and a folder', async () => {
     stats: () => ({ bytes: 0, snapshots: 0, monthlyUsd: 0 }),
     runs: () => ({ runs: [{ snapshot: 'abcdef1234', time: 1800000000 }] }),
     run: () => ({ created: '', hostname: 'tower', unraidVersion: '7.2.2', items: [
-      { id: 'vm:linux-vm', type: 'vm', name: 'linux-vm', paths: ['/mnt/disk1/domains/ha/d.qcow2'], presentHere: true, hasTemplate: true },
+      { id: 'vm:linux-vm', type: 'vm', name: 'linux-vm', paths: ['/mnt/disk1/domains/linux/d.qcow2'], presentHere: true, hasTemplate: true },
       { id: 'vm:lost', type: 'vm', name: 'lost', paths: [], presentHere: false, hasTemplate: true },
       { id: 'folder:docs', type: 'folder', name: 'docs', paths: ['/mnt/user/docs'], presentHere: false, hasTemplate: false }] }),
   });
@@ -626,7 +626,7 @@ test('the dashboard charts storage over time and lists what takes the space', as
   boot.usage = [{ t: 1799000000, bytes: { 'cloudflare-r2': 40e9, 'removed-since': 900e9 } }, { t: 1799086400, bytes: { 'cloudflare-r2': 42e9 } }, { t: 1799172800, bytes: { 'cloudflare-r2': 61.3e9 } }];
   boot.history = [{ id: 'r1', type: 'backup', trigger: 'schedule', status: 'success', message: 'ok', started: 1799172000, finished: 1799172800, bytesAdded: 5,
     items: [{ id: 'container:plex', name: 'plex', status: 'success', message: '', bytesTotal: 2.5e9, bytesAdded: 3e6 },
-      { id: 'vm:<b>HA', name: '<b>HA', status: 'success', message: '', bytesTotal: 52e9, bytesAdded: 1.2e9 }] }];
+      { id: 'vm:<b>VM', name: '<b>VM', status: 'success', message: '', bytesTotal: 52e9, bytesAdded: 1.2e9 }] }];
   const app = await start({ bootstrap: () => boot, stats: () => ({ bytes: 61.3e9, snapshots: 3, monthlyUsd: 0.95 }), checkUpdate: () => ({ update: {} }) });
   const doc = app.window.document;
   const chart = doc.querySelector('svg.lb-chart');
@@ -635,7 +635,7 @@ test('the dashboard charts storage over time and lists what takes the space', as
   assert.ok(doc.querySelector('.lb-chart-line').getAttribute('d').split('L').length === 3, 'one line through the three points');
   assert.match(app.text(), /100 GB/, 'the scale ends on a round figure');
   const rows = Array.from(doc.querySelectorAll('.lb-usage tbody tr')).map((r) => Array.from(r.children).map((c) => c.textContent));
-  assert.deepEqual(rows, [['<b>HA', '', '52.0 GB', '1.2 GB'], ['plex', '', '2.5 GB', '3.0 MB']]);
+  assert.deepEqual(rows, [['<b>VM', '', '52.0 GB', '1.2 GB'], ['plex', '', '2.5 GB', '3.0 MB']]);
   assert.equal(doc.querySelector('.lb-usage b'), null, 'names are shown as text');
   assert.deepEqual(Array.from(doc.querySelectorAll('.lb-usage thead th')).map((h) => h.textContent), ['Item', '', 'Full size', 'Sent to storage']);
   const help = doc.querySelector('.lb-usage').previousElementSibling;

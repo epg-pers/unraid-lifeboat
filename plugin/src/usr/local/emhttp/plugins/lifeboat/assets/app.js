@@ -886,7 +886,7 @@
       usage.rows.length > 0 ? [
         el('h3', { class: 'lb-sub-title', text: 'What takes the space' }),
         el('p', { class: 'lb-help', text: 'Full size is what a restore would bring back, not counting container images. Sent to storage is the total from the last '
-          + U.plural(usage.backups, 'backup') + ', after compression. Data that has not changed is not sent again.' }),
+          + U.plural(usage.backups, 'backup') + ', after compression. Data that has not changed is kept once, so your storage holds less than the full sizes add up to.' }),
         el('table', { class: 'lb-table lb-usage' },
           el('thead', {}, el('tr', {}, el('th', { scope: 'col', text: 'Item' }), el('th', { scope: 'col', 'aria-hidden': 'true' }),
             el('th', { scope: 'col', class: 'lb-num', text: 'Full size' }), el('th', { scope: 'col', class: 'lb-num', text: 'Sent to storage' }))),

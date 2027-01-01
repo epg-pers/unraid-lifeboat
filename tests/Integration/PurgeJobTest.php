@@ -202,7 +202,10 @@ final class PurgeJobTest extends TestCase
             . ' History: ' . json_encode(array_map(static fn (array $r): string => $r['type'] . ' ' . $r['status'] . ' ' . $r['message'], $this->env->app->history->all())));
         self::assertSame(['config/settings.json'], array_keys($copies[0]));
         $backup = array_values(array_filter($this->env->app->history->all(), static fn (array $r): bool => $r['type'] === 'backup'))[0];
-        self::assertSame([$this->dir . '/config'], array_column($backup['items'], null, 'id')['container:cam']['paths'], 'the button goes once it is true everywhere');
+        $cam = array_column($backup['items'], null, 'id')['container:cam'];
+        self::assertSame([$this->dir . '/config'], $cam['paths'], 'the button goes once it is true everywhere');
+        self::assertLessThan(1000, $cam['bytesAdded'], 'what the folder added is no longer counted');
+        self::assertSame($this->restic()->snapshots([Restic::TAG, Restic::itemTag('container:cam')])[0]['id'], $cam['snapshots']['local'], 'the record points at the copy that is stored');
     }
 
     public function testAFolderInsideOrAroundOneThatIsKeptIsNeverRemoved(): void

@@ -194,7 +194,7 @@ final class BackupRestoreTest extends TestCase
         $flash = $this->env->paths->flashConfig;
         Files::ensureDir($flash . '/shares', 0755);
         file_put_contents($flash . '/shares/media.cfg', 'shareUseCache="no"');
-        file_put_contents($flash . '/network.cfg', 'IPADDR="192.168.1.5"');
+        file_put_contents($flash . '/network.cfg', 'IPADDR="192.0.2.5"');
         file_put_contents($this->env->paths->templatesDir . '/my-app.xml', '<Container/>');
         $config = $this->env->config(['flash' => ['enabled' => true]]);
         self::assertSame('success', $this->backup($config)['status']);

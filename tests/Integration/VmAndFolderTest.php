@@ -529,14 +529,14 @@ final class VmAndFolderTest extends TestCase
 
     public function testTheContainerThatProvidesDnsIsNeverStopped(): void
     {
-        $dir = $this->env->container('adguard', ['conf.yaml' => 'x']);
-        $this->env->containers->list['adguard']['ip'] = '192.168.1.5';
-        file_put_contents($this->env->paths->resolvConf, "# made by dhcp\ndomain lan\nnameserver 192.168.1.5\n");
-        $run = $this->backup($this->env->config(['container:adguard' => ['enabled' => true, 'mode' => 'stop', 'paths' => [$dir]]]));
+        $dir = $this->env->container('dns-filter', ['conf.yaml' => 'x']);
+        $this->env->containers->list['dns-filter']['ip'] = '192.0.2.5';
+        file_put_contents($this->env->paths->resolvConf, "# made by dhcp\ndomain lan\nnameserver 192.0.2.5\n");
+        $run = $this->backup($this->env->config(['container:dns-filter' => ['enabled' => true, 'mode' => 'stop', 'paths' => [$dir]]]));
         self::assertSame('success', $run['status'], $run['message']);
         self::assertSame([], $this->env->containers->calls, 'stopping it would take the internet away from the backup');
         self::assertStringContainsString('DNS', $run['items'][0]['message']);
-        self::assertTrue(array_column($this->env->app->inventory->items()['items'], null, 'id')['container:adguard']['keepRunning']);
+        self::assertTrue(array_column($this->env->app->inventory->items()['items'], null, 'id')['container:dns-filter']['keepRunning']);
     }
 
     public function testAContainerTheBackupNeedsIsStartedAgainStraightAway(): void

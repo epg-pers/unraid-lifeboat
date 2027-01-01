@@ -178,7 +178,9 @@ from the destination's total size, which is cached for an hour.
   unchanged data is stored once and compressed, the sizes add up to more than the storage used;
   the page says so. When a folder is removed from existing backups, what each of them sent for
   that item is cut to what the remaining data can have added, because the folder's own part was
-  never recorded.
+  never recorded. A backup that is no longer in storage is taken to be no larger than the largest
+  one without the folder. Backups made before the image's part was
+  recorded keep their figure if the container's image was saved with them.
 
 There is no per-item share of the stored total, because deduplicated data does not belong to one
 item.

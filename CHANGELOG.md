@@ -6,8 +6,9 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/). Ver
 
 ### Fixed
 
-- After a folder was removed from existing backups, the dashboard still counted what it had once
-  added to storage.
+- After a folder is removed from existing backups, the dashboard no longer counts what it had once
+  added to storage. Removals made with an earlier version keep the old figure, and so do older
+  backups of a container whose image was saved.
 
 ### Changed
 
