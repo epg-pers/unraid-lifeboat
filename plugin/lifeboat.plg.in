@@ -15,6 +15,10 @@
 
 <CHANGES>
 ### &version;
+- Dashboard: the storage table says "Full size" and "Sent to storage", and explains both.
+- Fixed: a folder removed from existing backups was still counted in what its item had added to storage.
+
+### 2026.12.31
 - The whole flash drive can be backed up as a ZIP, ready to make a replacement stick from. Existing setups: tick "Whole flash drive (ZIP)" in the settings.
 - Download flash backup on the Restore tab.
 - Instructions for restoring without Lifeboat are saved beside the backups and shown in the recovery kit.
