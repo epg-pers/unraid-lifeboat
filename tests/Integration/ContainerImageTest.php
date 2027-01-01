@@ -95,6 +95,8 @@ final class ContainerImageTest extends TestCase
         $config = $this->withContainer('homemade', true);
         $run = $this->backup($config);
         self::assertSame('success', $run['status'], json_encode($run));
+        self::assertGreaterThan(0, $run['items'][0]['imageBytesAdded'], 'the image is counted apart, as the size does not include it');
+        self::assertGreaterThan($run['items'][0]['imageBytesAdded'], $run['items'][0]['bytesAdded']);
         $item = $this->manifest($config)['items'][0];
         self::assertMatchesRegularExpression('/^[0-9a-f]{8,64}$/', $item['imageSnapshot']);
         self::assertTrue($item['container']['localImage']);
@@ -263,10 +265,10 @@ final class ContainerImageTest extends TestCase
     {
         $inspect = [
             'Id' => str_repeat('ab', 32),
-            'Config' => ['Image' => 'bambu-cam:latest', 'Env' => ['PATH=/usr/bin', 'TOKEN=abc'], 'Cmd' => ['python', 'app.py'], 'Entrypoint' => null,
+            'Config' => ['Image' => 'garden-cam:latest', 'Env' => ['PATH=/usr/bin', 'TOKEN=abc'], 'Cmd' => ['python', 'app.py'], 'Entrypoint' => null,
                 'Labels' => ['maintainer' => 'x', 'net.unraid.docker.icon' => 'http://i/c.png'], 'User' => '', 'Hostname' => 'abababababab'],
             'HostConfig' => ['Binds' => ['/mnt/user/appdata/cam:/data'], 'NetworkMode' => 'bridge', 'Privileged' => false,
-                'PortBindings' => ['8080/tcp' => [['HostIp' => '', 'HostPort' => '8145']], '53/udp' => [['HostIp' => '192.168.1.5', 'HostPort' => '53']]],
+                'PortBindings' => ['8080/tcp' => [['HostIp' => '', 'HostPort' => '8145']], '53/udp' => [['HostIp' => '192.0.2.5', 'HostPort' => '53']]],
                 'RestartPolicy' => ['Name' => 'unless-stopped', 'MaximumRetryCount' => 0], 'CapAdd' => ['NET_ADMIN'],
                 'Devices' => [['PathOnHost' => '/dev/dri', 'PathInContainer' => '/dev/dri', 'CgroupPermissions' => 'rwm']], 'Runtime' => 'runc', 'ShmSize' => 67108864],
             'NetworkSettings' => ['Networks' => ['bridge' => ['IPAddress' => '172.17.0.4', 'IPAMConfig' => null]]],
@@ -278,8 +280,8 @@ final class ContainerImageTest extends TestCase
         self::assertSame([], $spec['unsupported']);
         self::assertSame([
             'docker', 'create', '--name', 'cam', '--network=bridge', '--restart=unless-stopped', '--env=TOKEN=abc', '--volume=/mnt/user/appdata/cam:/data',
-            '--publish=8145:8080/tcp', '--publish=192.168.1.5:53:53/udp', '--cap-add=NET_ADMIN', '--device=/dev/dri:/dev/dri:rwm',
-            '--label=net.unraid.docker.icon=http://i/c.png', '--', 'bambu-cam:latest',
+            '--publish=8145:8080/tcp', '--publish=192.0.2.5:53:53/udp', '--cap-add=NET_ADMIN', '--device=/dev/dri:/dev/dri:rwm',
+            '--label=net.unraid.docker.icon=http://i/c.png', '--', 'garden-cam:latest',
         ], DockerHost::createCommand('cam', $spec));
     }
 
@@ -289,11 +291,11 @@ final class ContainerImageTest extends TestCase
             'NetworkSettings' => ['Networks' => ['mynet' => ['IPAddress' => '172.18.0.3', 'IPAMConfig' => null]]]];
         self::assertSame('', DockerHost::spec($inspect, [])['ip'], 'an address Docker handed out would be refused or collide');
 
-        $inspect['NetworkSettings']['Networks'] = ['other' => ['IPAMConfig' => ['IPv4Address' => '10.0.0.9']], 'mynet' => ['IPAMConfig' => ['IPv4Address' => '192.168.1.50']]];
+        $inspect['NetworkSettings']['Networks'] = ['other' => ['IPAMConfig' => ['IPv4Address' => '10.0.0.9']], 'mynet' => ['IPAMConfig' => ['IPv4Address' => '192.0.2.50']]];
         $spec = DockerHost::spec($inspect, []);
-        self::assertSame('192.168.1.50', $spec['ip'], 'the address on the network the container was created on');
+        self::assertSame('192.0.2.50', $spec['ip'], 'the address on the network the container was created on');
         self::assertSame(['its extra networks (other)'], $spec['unsupported']);
-        self::assertContains('--ip=192.168.1.50', DockerHost::createCommand('c', $spec));
+        self::assertContains('--ip=192.0.2.50', DockerHost::createCommand('c', $spec));
     }
 
     public function testSharingAnotherContainersNetworkIsSavedByName(): void

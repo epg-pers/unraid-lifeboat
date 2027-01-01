@@ -123,8 +123,8 @@ test('an extra folder is never shown as gone, and gets an id of its own', () => 
 });
 
 test('a container this server uses for DNS defaults to staying up', () => {
-  const items = U.defaultItems([{ id: 'container:adguard', type: 'container', available: true, recommended: true, keepRunning: true, dataPaths: ['/mnt/user/appdata/adguard'] }]);
-  assert.equal(items['container:adguard'].mode, 'live');
+  const items = U.defaultItems([{ id: 'container:dns-filter', type: 'container', available: true, recommended: true, keepRunning: true, dataPaths: ['/mnt/user/appdata/dns-filter'] }]);
+  assert.equal(items['container:dns-filter'].mode, 'live');
 });
 
 test('usageSeries: totals every destination, carrying one forward when it was not measured', () => {

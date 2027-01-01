@@ -473,7 +473,7 @@ test('the confirmation dialog keeps the keyboard inside and gives focus back', a
 
 test('a virtual machine shows its size, and a folder can be added and removed', async () => {
   const boot = configured();
-  boot.items.push({ id: 'vm:HA-OS', type: 'vm', name: 'HA-OS', detail: 'Virtual machine with one virtual disk. Copied while it keeps running.', available: true, running: true, recommended: false, sizeBytes: 44600000000 });
+  boot.items.push({ id: 'vm:linux-vm', type: 'vm', name: 'linux-vm', detail: 'Virtual machine with one virtual disk. Copied while it keeps running.', available: true, running: true, recommended: false, sizeBytes: 44600000000 });
   let saved = null;
   const tree = {
     '': { path: '/mnt', parent: null, selectable: false, folders: ['user'] },
@@ -487,7 +487,7 @@ test('a virtual machine shows its size, and a folder can be added and removed', 
     saveConfig: (p) => { saved = p.config; return { config: Object.assign({}, boot.config, { items: p.config.items }), nextBackup: null }; },
   });
   await app.click('Settings');
-  assert.match(app.text(), /HA-OS.*running.*44\.6 GB on disk/);
+  assert.match(app.text(), /linux-vm.*running.*44\.6 GB on disk/);
 
   await app.click('+ Add a folder');
   const dialog = () => app.window.document.querySelector('.lb-dialog');
@@ -507,7 +507,7 @@ test('a virtual machine shows its size, and a folder can be added and removed', 
   const folderIds = Object.keys(saved.items).filter((id) => id.indexOf('folder:') === 0);
   assert.equal(folderIds.length, 1);
   assert.deepEqual(saved.items[folderIds[0]], { enabled: true, mode: 'live', name: '<b>docs', paths: ['/mnt/user/<b>docs'], excludes: [] });
-  assert.equal(saved.items['vm:HA-OS'].enabled, false, 'a machine is only backed up once it is ticked');
+  assert.equal(saved.items['vm:linux-vm'].enabled, false, 'a machine is only backed up once it is ticked');
 
   await app.click('Settings');
   await app.click('Remove');
@@ -540,7 +540,7 @@ test('restore explains what happens to a machine and a folder', async () => {
     stats: () => ({ bytes: 0, snapshots: 0, monthlyUsd: 0 }),
     runs: () => ({ runs: [{ snapshot: 'abcdef1234', time: 1800000000 }] }),
     run: () => ({ created: '', hostname: 'tower', unraidVersion: '7.2.2', items: [
-      { id: 'vm:HA-OS', type: 'vm', name: 'HA-OS', paths: ['/mnt/disk1/domains/ha/d.qcow2'], presentHere: true, hasTemplate: true },
+      { id: 'vm:linux-vm', type: 'vm', name: 'linux-vm', paths: ['/mnt/disk1/domains/linux/d.qcow2'], presentHere: true, hasTemplate: true },
       { id: 'vm:lost', type: 'vm', name: 'lost', paths: [], presentHere: false, hasTemplate: true },
       { id: 'folder:docs', type: 'folder', name: 'docs', paths: ['/mnt/user/docs'], presentHere: false, hasTemplate: false }] }),
   });
@@ -626,7 +626,7 @@ test('the dashboard charts storage over time and lists what takes the space', as
   boot.usage = [{ t: 1799000000, bytes: { 'cloudflare-r2': 40e9, 'removed-since': 900e9 } }, { t: 1799086400, bytes: { 'cloudflare-r2': 42e9 } }, { t: 1799172800, bytes: { 'cloudflare-r2': 61.3e9 } }];
   boot.history = [{ id: 'r1', type: 'backup', trigger: 'schedule', status: 'success', message: 'ok', started: 1799172000, finished: 1799172800, bytesAdded: 5,
     items: [{ id: 'container:plex', name: 'plex', status: 'success', message: '', bytesTotal: 2.5e9, bytesAdded: 3e6 },
-      { id: 'vm:<b>HA', name: '<b>HA', status: 'success', message: '', bytesTotal: 44.6e9, bytesAdded: 1.2e9 }] }];
+      { id: 'vm:<b>VM', name: '<b>VM', status: 'success', message: '', bytesTotal: 52e9, bytesAdded: 1.2e9 }] }];
   const app = await start({ bootstrap: () => boot, stats: () => ({ bytes: 61.3e9, snapshots: 3, monthlyUsd: 0.95 }), checkUpdate: () => ({ update: {} }) });
   const doc = app.window.document;
   const chart = doc.querySelector('svg.lb-chart');
@@ -635,8 +635,11 @@ test('the dashboard charts storage over time and lists what takes the space', as
   assert.ok(doc.querySelector('.lb-chart-line').getAttribute('d').split('L').length === 3, 'one line through the three points');
   assert.match(app.text(), /100 GB/, 'the scale ends on a round figure');
   const rows = Array.from(doc.querySelectorAll('.lb-usage tbody tr')).map((r) => Array.from(r.children).map((c) => c.textContent));
-  assert.deepEqual(rows, [['<b>HA', '', '44.6 GB', '1.2 GB'], ['plex', '', '2.5 GB', '3.0 MB']]);
+  assert.deepEqual(rows, [['<b>VM', '', '52.0 GB', '1.2 GB'], ['plex', '', '2.5 GB', '3.0 MB']]);
   assert.equal(doc.querySelector('.lb-usage b'), null, 'names are shown as text');
+  assert.deepEqual(Array.from(doc.querySelectorAll('.lb-usage thead th')).map((h) => h.textContent), ['Item', '', 'Full size', 'Sent to storage']);
+  const help = doc.querySelector('.lb-usage').previousElementSibling;
+  assert.match(help.textContent, /Full size is what a restore would bring back.*the total from the last 1 backup, after compression/, 'the columns are explained before the table');
   assert.equal(doc.querySelectorAll('.lb-folders table tbody tr').length, 3, 'the same figures can be read as a table');
 
   chart.parentNode.dispatchEvent(new app.window.MouseEvent('mousemove', { clientX: 0 }));

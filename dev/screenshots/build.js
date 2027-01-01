@@ -29,26 +29,26 @@ const inventory = [
   { id: 'flash', type: 'flash', name: 'Unraid settings (flash drive)', detail: 'Shares, users, network, plugins, Docker templates and your licence key.', available: true, recommended: true },
   { id: 'flash-zip', type: 'flash-zip', name: 'Whole flash drive (ZIP)', detail: 'Everything on the USB stick, including Unraid itself, to make a replacement stick from. About 1 GB the first time, then only what changed.', available: true, recommended: true },
   { id: 'vms', type: 'vms', name: 'Virtual machine definitions', detail: 'The settings of each virtual machine. To include a machine\'s disks, tick the machine itself.', available: true, recommended: true },
-  container('adguard', 'adguard/adguardhome:latest', { keepRunning: true, imageSize: 71000000 }),
-  container('jellyfin', 'lscr.io/linuxserver/jellyfin:latest', { otherPaths: ['/mnt/user/media'], imageSize: 893000000 }),
-  container('nextcloud', 'lscr.io/linuxserver/nextcloud:latest', { imageSize: 644000000 }),
-  container('printer-cam', 'printer-cam:latest', { localImage: true, imageSize: 78500000, hasTemplate: false }),
-  container('vaultwarden', 'vaultwarden/server:latest', { imageSize: 236000000 }),
-  { id: 'vm:Home Assistant', type: 'vm', name: 'Home Assistant', detail: 'Virtual machine with one virtual disk. Copied while it keeps running.', available: true, running: true, recommended: false, sizeBytes: 44600000000 },
-  { id: 'vm:Windows 11', type: 'vm', name: 'Windows 11', detail: 'Virtual machine with 2 virtual disks.', available: true, running: false, recommended: false, sizeBytes: 128000000000 },
+  container('dns-filter', 'example/dns-filter:latest', { keepRunning: true, imageSize: 71000000 }),
+  container('media-player', 'example/media-player:latest', { otherPaths: ['/mnt/user/media'], imageSize: 893000000 }),
+  container('photo-album', 'example/photo-album:latest', { imageSize: 644000000 }),
+  container('garden-cam', 'garden-cam:latest', { localImage: true, imageSize: 78500000, hasTemplate: false }),
+  container('recipe-book', 'example/recipe-book:latest', { imageSize: 236000000 }),
+  { id: 'vm:Linux desktop', type: 'vm', name: 'Linux desktop', detail: 'Virtual machine with one virtual disk. Copied while it keeps running.', available: true, running: true, recommended: false, sizeBytes: 52000000000 },
+  { id: 'vm:Test machine', type: 'vm', name: 'Test machine', detail: 'Virtual machine with 2 virtual disks.', available: true, running: false, recommended: false, sizeBytes: 128000000000 },
 ];
 const chosen = {};
 inventory.forEach((i) => {
-  chosen[i.id] = { enabled: i.id !== 'vm:Windows 11', mode: i.keepRunning ? 'live' : 'stop', paths: i.type === 'container' ? i.dataPaths.slice() : [], excludes: [], image: 'auto' };
+  chosen[i.id] = { enabled: i.id !== 'vm:Test machine', mode: i.keepRunning ? 'live' : 'stop', paths: i.type === 'container' ? i.dataPaths.slice() : [], excludes: [], image: 'auto' };
 });
 chosen['folder:documents'] = { enabled: true, mode: 'live', name: 'documents', paths: ['/mnt/user/documents'], excludes: [] };
 
 // id, name, size, new data per run
 const weights = [
-  ['vm:Home Assistant', 'Home Assistant', 44600000000, 310000000], ['container:nextcloud', 'nextcloud', 18200000000, 96000000],
-  ['folder:documents', 'documents', 6400000000, 4100000], ['container:jellyfin', 'jellyfin', 3900000000, 21000000],
-  ['container:vaultwarden', 'vaultwarden', 212000000, 900000], ['flash', 'Unraid settings', 96000000, 240000],
-  ['container:printer-cam', 'printer-cam', 81000000, 30000], ['container:adguard', 'adguard', 64000000, 2600000], ['vms', 'Virtual machine definitions', 1400000, 2000],
+  ['vm:Linux desktop', 'Linux desktop', 52000000000, 310000000], ['container:photo-album', 'photo-album', 18200000000, 96000000],
+  ['folder:documents', 'documents', 6400000000, 4100000], ['container:media-player', 'media-player', 3900000000, 21000000],
+  ['container:recipe-book', 'recipe-book', 212000000, 900000], ['flash', 'Unraid settings', 96000000, 240000],
+  ['container:garden-cam', 'garden-cam', 81000000, 30000], ['container:dns-filter', 'dns-filter', 64000000, 2600000], ['vms', 'Virtual machine definitions', 1400000, 2000],
 ];
 // Six weeks of nightly backups: steady growth, one jump when a machine was added, one dip when old backups were removed.
 const usage = Array.from({ length: 42 }, (_, i) => {
@@ -58,7 +58,7 @@ const usage = Array.from({ length: 42 }, (_, i) => {
 
 const run = (daysAgo, status, message, extra) => Object.assign({
   id: 'r' + daysAgo, type: 'backup', trigger: 'schedule', status, message, started: NOW - daysAgo * DAY - 23400, finished: NOW - daysAgo * DAY - 23400 + 412,
-  bytesAdded: 184000000 + daysAgo * 9100000, items: weights.map((w, n) => ({ id: w[0], name: w[1], status: 'success', message: '', paths: w[0] === 'container:jellyfin' ? ['/mnt/user/appdata/jellyfin', '/mnt/user/media'] : [], bytesTotal: w[2], bytesAdded: Math.round(w[3] * (1 + ((daysAgo + n) % 3) / 4)) })), destinations: {},
+  bytesAdded: 184000000 + daysAgo * 9100000, items: weights.map((w, n) => ({ id: w[0], name: w[1], status: 'success', message: '', paths: w[0] === 'container:media-player' ? ['/mnt/user/appdata/media-player', '/mnt/user/media'] : [], bytesTotal: w[2], bytesAdded: Math.round(w[3] * (1 + ((daysAgo + n) % 3) / 4)) })), destinations: {},
 }, extra);
 
 function boot(overrides) {
@@ -77,7 +77,7 @@ function boot(overrides) {
     history: [
       run(0, 'success', 'Backup finished: 9 items saved.'),
       run(1, 'success', 'Backup finished: 9 items saved.'),
-      run(2, 'warning', 'Backup finished with problems: 8 of 9 items saved.', { items: [{ id: 'container:nextcloud', name: 'nextcloud', status: 'warning', message: 'Some files could not be read: appdata/nextcloud/data/nextcloud.log: permission denied' }] }),
+      run(2, 'warning', 'Backup finished with problems: 8 of 9 items saved.', { items: [{ id: 'container:photo-album', name: 'photo-album', status: 'warning', message: 'Some files could not be read: appdata/photo-album/data/photo-album.log: permission denied' }] }),
       run(3, 'success', 'Backup finished: 9 items saved.'),
       run(4, 'success', 'Restore finished: 1 item restored.', { type: 'restore', trigger: 'manual', bytesAdded: 0 }),
     ],
@@ -95,19 +95,19 @@ function boot(overrides) {
 const restoreItems = [
   { id: 'flash', type: 'flash', name: 'Unraid settings', paths: [], presentHere: true, hasTemplate: false },
   { id: 'flash-zip', type: 'flash-zip', name: 'Whole flash drive (ZIP)', paths: [], presentHere: true, hasTemplate: false },
-  { id: 'container:jellyfin', type: 'container', name: 'jellyfin', paths: ['/mnt/user/appdata/jellyfin'], presentHere: true, hasTemplate: true },
-  { id: 'container:nextcloud', type: 'container', name: 'nextcloud', paths: ['/mnt/user/appdata/nextcloud'], presentHere: false, hasTemplate: true },
-  { id: 'container:printer-cam', type: 'container', name: 'printer-cam', paths: ['/mnt/user/appdata/printer-cam'], presentHere: false, hasTemplate: false, hasSettings: true, hasImage: true },
+  { id: 'container:media-player', type: 'container', name: 'media-player', paths: ['/mnt/user/appdata/media-player'], presentHere: true, hasTemplate: true },
+  { id: 'container:photo-album', type: 'container', name: 'photo-album', paths: ['/mnt/user/appdata/photo-album'], presentHere: false, hasTemplate: true },
+  { id: 'container:garden-cam', type: 'container', name: 'garden-cam', paths: ['/mnt/user/appdata/garden-cam'], presentHere: false, hasTemplate: false, hasSettings: true, hasImage: true },
   { id: 'folder:documents', type: 'folder', name: 'documents', paths: ['/mnt/user/documents'], presentHere: true, hasTemplate: false },
-  { id: 'vm:Home Assistant', type: 'vm', name: 'Home Assistant', paths: [], presentHere: true, hasTemplate: true },
+  { id: 'vm:Linux desktop', type: 'vm', name: 'Linux desktop', paths: [], presentHere: true, hasTemplate: true },
 ];
 
 const answers = {
   stats: { bytes: 61300000000, snapshots: 142, monthlyUsd: 0.77 },
   checkUpdate: { update: { current: '2027.01.10', latest: '2027.01.10', available: false, checked: NOW - 5400, ok: true } },
   folderSizes: { sizes: {
-    '/mnt/user/appdata/jellyfin': { state: 'done', bytes: 3900000000 }, '/mnt/user/media': { state: 'done', bytes: 1840000000000 },
-    '/mnt/user/appdata/printer-cam': { state: 'done', bytes: 2500000 }, '/mnt/user/documents': { state: 'done', bytes: 6400000000 },
+    '/mnt/user/appdata/media-player': { state: 'done', bytes: 3900000000 }, '/mnt/user/media': { state: 'done', bytes: 1840000000000 },
+    '/mnt/user/appdata/garden-cam': { state: 'done', bytes: 2500000 }, '/mnt/user/documents': { state: 'done', bytes: 6400000000 },
   } },
   runs: { runs: [0, 1, 2, 3, 5, 6, 13].map((d) => ({ snapshot: 'abcdef12' + d, time: NOW - d * DAY - 23400 })) },
   run: { created: '', hostname: 'tower', unraidVersion: '7.2.2', items: restoreItems },
@@ -122,10 +122,10 @@ const scenes = {
     steps: [['click', 'Get started']] },
   dashboard: { height: 900, boot: boot({ update: { current: '2027.01.10', latest: '2027.01.12', available: true, checked: NOW, ok: true } }),
     answers: { checkUpdate: { update: { current: '2027.01.10', latest: '2027.01.12', available: true, checked: NOW, ok: true } } } },
-  running: { height: 640, boot: boot({ job: { type: 'backup', status: 'running', step: 'Backing up Home Assistant', percent: 37, started: NOW - 754, itemIndex: 8, itemCount: 9,
-    bytesDone: 16500000000, bytesTotal: 44600000000, log: ['Stopping jellyfin', 'Starting jellyfin', 'Saving the image of printer-cam', 'Home Assistant: taking a snapshot so the machine keeps running'] } }),
+  running: { height: 640, boot: boot({ job: { type: 'backup', status: 'running', step: 'Backing up Linux desktop', percent: 37, started: NOW - 754, itemIndex: 8, itemCount: 9,
+    bytesDone: 19240000000, bytesTotal: 52000000000, log: ['Stopping media-player', 'Starting media-player', 'Saving the image of garden-cam', 'Linux desktop: taking a snapshot so the machine keeps running'] } }),
     answers: { job: null }, steps: [['click', 'Show details']] },
-  choose: { height: 1180, boot: boot(), steps: [['click', 'Settings'], ['open', 'printer-cam'], ['open', 'jellyfin']] },
+  choose: { height: 1180, boot: boot(), steps: [['click', 'Settings'], ['open', 'garden-cam'], ['open', 'media-player']] },
   restore: { height: 900, boot: boot(), steps: [['click', 'Restore']] },
 };
 
