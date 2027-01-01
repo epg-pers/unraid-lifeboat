@@ -173,9 +173,12 @@ from the destination's total size, which is cached for an hour.
   and ignored, and measuring one destination may take two minutes at most. The chart counts only
   destinations still in the settings.
 - **What takes the space.** Worked out in the browser from the run history that is already kept:
-  an item's size is what the backup engine read at the newest good backup, and its new data is
-  what it added to storage over the backups listed. Because unchanged data is stored once and
-  compressed, the sizes add up to more than the storage used; the page says so.
+  an item's full size is what the backup engine read at the newest good backup, without the
+  container's image, and what it sent to storage is the sum over the backups listed. Because
+  unchanged data is stored once and compressed, the sizes add up to more than the storage used;
+  the page says so. When a folder is removed from existing backups, what each of them sent for
+  that item is cut to what the remaining data can have added, because the folder's own part was
+  never recorded.
 
 There is no per-item share of the stored total, because deduplicated data does not belong to one
 item.

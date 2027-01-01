@@ -32,7 +32,7 @@ final class ItemTypesTest extends TestCase
             'whole flash drive' => ['flash-zip', 'flash-zip'],
             'definitions' => ['vms', 'vms'],
             'container' => ['container:plex-2', 'container'],
-            'machine' => ['vm:HA-OS', 'vm'],
+            'machine' => ['vm:linux-vm', 'vm'],
             'machine with spaces' => ['vm:Windows 11 (work)', 'vm'],
             'folder' => ['folder:documents-2', 'folder'],
         ];
@@ -88,11 +88,11 @@ final class ItemTypesTest extends TestCase
         try {
             $root = $env->paths->mountRoot;
             $clean = $env->app->config->validate(['items' => [
-                'vm:HA-OS' => ['enabled' => true, 'paths' => ['/etc/shadow']],
+                'vm:linux-vm' => ['enabled' => true, 'paths' => ['/etc/shadow']],
                 'folder:docs' => ['enabled' => true, 'paths' => ["$root/user/docs/"], 'name' => "  My\tdocs  "],
                 'folder:plain' => ['enabled' => false, 'paths' => ["$root/user/plain"]],
             ]]);
-            self::assertSame([], $clean['items']['vm:HA-OS']['paths'], 'a machine\'s paths are never taken from the request');
+            self::assertSame([], $clean['items']['vm:linux-vm']['paths'], 'a machine\'s paths are never taken from the request');
             self::assertSame(["$root/user/docs"], $clean['items']['folder:docs']['paths']);
             self::assertSame('Mydocs', $clean['items']['folder:docs']['name']);
             self::assertSame('plain', $clean['items']['folder:plain']['name']);
@@ -114,13 +114,13 @@ final class ItemTypesTest extends TestCase
     {
         $snap = 'abcdef01';
         $parsed = Manifest::parse((string) json_encode(['version' => 1, 'items' => [
-            ['type' => 'vm', 'name' => 'HA-OS', 'snapshot' => $snap, 'paths' => ['/mnt/disk1/domains/ha/vdisk1.img'], 'vm' => ['xml' => '<domain/>']],
+            ['type' => 'vm', 'name' => 'linux-vm', 'snapshot' => $snap, 'paths' => ['/mnt/disk1/domains/ha/vdisk1.img'], 'vm' => ['xml' => '<domain/>']],
             ['type' => 'vm', 'name' => 'bad,name', 'snapshot' => $snap, 'paths' => []],
             ['type' => 'folder', 'id' => 'folder:docs', 'name' => 'Docs', 'snapshot' => $snap, 'paths' => ['/mnt/user/docs']],
             ['type' => 'folder', 'id' => 'container:plex', 'name' => 'Docs', 'snapshot' => $snap, 'paths' => ['/mnt/user/docs']],
             ['type' => 'folder', 'name' => 'no id', 'snapshot' => $snap, 'paths' => ['/mnt/user/docs']],
         ]]));
-        self::assertSame(['vm:HA-OS', 'folder:docs'], array_column($parsed['items'], 'id'));
+        self::assertSame(['vm:linux-vm', 'folder:docs'], array_column($parsed['items'], 'id'));
 
         $this->expectException(InvalidArgumentException::class);
         Manifest::parse((string) json_encode(['version' => 1, 'items' => [
@@ -286,13 +286,13 @@ final class ItemTypesTest extends TestCase
     {
         $env = new TestEnv();
         try {
-            $env->machine('HA-OS', str_repeat('x', 4096));
+            $env->machine('linux-vm', str_repeat('x', 4096));
             $env->vms->add('diskless', []);
             $env->vms->add('bad,name', ['hdc' => '/nowhere']);
             $byId = array_column($env->app->inventory->items()['items'], null, 'id');
-            self::assertSame(4096, $byId['vm:HA-OS']['sizeBytes']);
-            self::assertTrue($byId['vm:HA-OS']['running']);
-            self::assertFalse($byId['vm:HA-OS']['recommended']);
+            self::assertSame(4096, $byId['vm:linux-vm']['sizeBytes']);
+            self::assertTrue($byId['vm:linux-vm']['running']);
+            self::assertFalse($byId['vm:linux-vm']['recommended']);
             self::assertArrayNotHasKey('vm:diskless', $byId);
             self::assertArrayNotHasKey('vm:bad,name', $byId);
         } finally {

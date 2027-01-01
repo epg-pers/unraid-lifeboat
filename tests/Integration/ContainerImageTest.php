@@ -95,6 +95,8 @@ final class ContainerImageTest extends TestCase
         $config = $this->withContainer('homemade', true);
         $run = $this->backup($config);
         self::assertSame('success', $run['status'], json_encode($run));
+        self::assertGreaterThan(0, $run['items'][0]['imageBytesAdded'], 'the image is counted apart, as the size does not include it');
+        self::assertGreaterThan($run['items'][0]['imageBytesAdded'], $run['items'][0]['bytesAdded']);
         $item = $this->manifest($config)['items'][0];
         self::assertMatchesRegularExpression('/^[0-9a-f]{8,64}$/', $item['imageSnapshot']);
         self::assertTrue($item['container']['localImage']);
@@ -263,7 +265,7 @@ final class ContainerImageTest extends TestCase
     {
         $inspect = [
             'Id' => str_repeat('ab', 32),
-            'Config' => ['Image' => 'bambu-cam:latest', 'Env' => ['PATH=/usr/bin', 'TOKEN=abc'], 'Cmd' => ['python', 'app.py'], 'Entrypoint' => null,
+            'Config' => ['Image' => 'garden-cam:latest', 'Env' => ['PATH=/usr/bin', 'TOKEN=abc'], 'Cmd' => ['python', 'app.py'], 'Entrypoint' => null,
                 'Labels' => ['maintainer' => 'x', 'net.unraid.docker.icon' => 'http://i/c.png'], 'User' => '', 'Hostname' => 'abababababab'],
             'HostConfig' => ['Binds' => ['/mnt/user/appdata/cam:/data'], 'NetworkMode' => 'bridge', 'Privileged' => false,
                 'PortBindings' => ['8080/tcp' => [['HostIp' => '', 'HostPort' => '8145']], '53/udp' => [['HostIp' => '192.168.1.5', 'HostPort' => '53']]],
@@ -279,7 +281,7 @@ final class ContainerImageTest extends TestCase
         self::assertSame([
             'docker', 'create', '--name', 'cam', '--network=bridge', '--restart=unless-stopped', '--env=TOKEN=abc', '--volume=/mnt/user/appdata/cam:/data',
             '--publish=8145:8080/tcp', '--publish=192.168.1.5:53:53/udp', '--cap-add=NET_ADMIN', '--device=/dev/dri:/dev/dri:rwm',
-            '--label=net.unraid.docker.icon=http://i/c.png', '--', 'bambu-cam:latest',
+            '--label=net.unraid.docker.icon=http://i/c.png', '--', 'garden-cam:latest',
         ], DockerHost::createCommand('cam', $spec));
     }
 

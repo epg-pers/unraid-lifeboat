@@ -79,8 +79,9 @@ final class PurgeJob
                         continue;
                     }
                     foreach ($run['items'] as &$item) {
-                        if (($item['id'] ?? '') === $itemId && is_array($item['paths'] ?? null)) {
+                        if (($item['id'] ?? '') === $itemId && is_array($item['paths'] ?? null) && in_array($folder, $item['paths'], true)) {
                             $item['paths'] = array_values(array_diff($item['paths'], [$folder]));
+                            $item['bytesAdded'] = self::addedAfterRemoval($item);
                         }
                     }
                     unset($item);
@@ -92,6 +93,24 @@ final class PurgeJob
         $message = trim($message . ' ' . implode(' ', array_unique($notes)));
         return ['id' => $id, 'type' => 'purge', 'trigger' => 'manual', 'started' => $started, 'finished' => time(), 'status' => $status, 'message' => $message,
             'items' => [['id' => $itemId, 'name' => $name, 'status' => $status === 'cancelled' ? 'warning' : $status, 'message' => $message]]];
+    }
+
+    /**
+     * What a past backup of an item added to storage, once a folder has been taken out of it.
+     *
+     * How much of it was that folder was never recorded. What is left cannot have added more than
+     * its own size at each destination, plus the container's image, so the figure is cut to that.
+     *
+     * @param array<string,mixed> $item the item as kept in the history, with its new size
+     */
+    public static function addedAfterRemoval(array $item): int
+    {
+        $added = (int) ($item['bytesAdded'] ?? 0);
+        if (($item['imageSnapshots'] ?? []) !== [] && !isset($item['imageBytesAdded'])) {
+            return $added; // From a version that did not note the image's part, which the size does not include.
+        }
+        $copies = max(1, count((array) ($item['snapshots'] ?? [])));
+        return min($added, (int) ($item['bytesTotal'] ?? 0) * $copies + (int) ($item['imageBytesAdded'] ?? 0));
     }
 
     /** Whether one folder is the other, or lies inside it. */

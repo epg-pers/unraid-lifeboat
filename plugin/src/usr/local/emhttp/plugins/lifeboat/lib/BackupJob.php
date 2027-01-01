@@ -521,6 +521,7 @@ final class BackupJob
                 $saved = $client->backupOutput($runId, 'image:' . $item['name'], self::IMAGE_FILE, $this->containers->saveImageCommand((string) $item['saveImage']), fn (array $p) => $this->state->progress($p));
                 $record['imageSnapshots'][$destId] = $saved['snapshot'];
                 $record['bytesAdded'] += $saved['bytesAdded'];
+                $record['imageBytesAdded'] = ($record['imageBytesAdded'] ?? 0) + $saved['bytesAdded'];
             } catch (Throwable $e) {
                 // Older runs may hold the only copy of this image, so they are not removed from here today.
                 $record['imageFailed'][$destId] = true;

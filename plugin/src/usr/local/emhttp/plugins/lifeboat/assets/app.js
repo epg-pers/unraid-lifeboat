@@ -885,17 +885,17 @@
         : el('p', { class: 'lb-help', text: 'A chart of storage over time starts with the next backup.' }),
       usage.rows.length > 0 ? [
         el('h3', { class: 'lb-sub-title', text: 'What takes the space' }),
+        el('p', { class: 'lb-help', text: 'Full size is what a restore would bring back, not counting container images. Sent to storage is the total from the last '
+          + U.plural(usage.backups, 'backup') + ', after compression. Data that has not changed is not sent again.' }),
         el('table', { class: 'lb-table lb-usage' },
           el('thead', {}, el('tr', {}, el('th', { scope: 'col', text: 'Item' }), el('th', { scope: 'col', 'aria-hidden': 'true' }),
-            el('th', { scope: 'col', class: 'lb-num', text: 'Size' }), el('th', { scope: 'col', class: 'lb-num', text: 'New data' }))),
+            el('th', { scope: 'col', class: 'lb-num', text: 'Full size' }), el('th', { scope: 'col', class: 'lb-num', text: 'Sent to storage' }))),
           el('tbody', {}, usage.rows.map(function (r) {
             return el('tr', {}, el('th', { scope: 'row', text: r.name }),
               el('td', { class: 'lb-usage-bar', 'aria-hidden': 'true' }, r.size > 0 ? el('span', { style: 'width:' + Math.max(1, r.size / biggest * 100).toFixed(1) + '%' }) : null),
               el('td', { class: 'lb-num', text: r.size > 0 ? U.formatBytes(r.size) : '–' }),
               el('td', { class: 'lb-num', text: U.formatBytes(r.added) }));
-          }))),
-        el('p', { class: 'lb-help', text: 'Size is what a restore of the item would bring back. New data is what it added to storage over the last '
-          + U.plural(usage.backups, 'backup') + '. Storage holds less than the sizes add up to, because unchanged data is kept once and compressed.' })] : null,
+          })))] : null,
     ]);
   }
 
